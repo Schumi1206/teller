@@ -10,6 +10,7 @@
 //  - Ballaststoffe: mind. 30 g/Tag.
 //  - Speisesalz: Orientierungswert bis 6 g/Tag.
 //  - Freie Zucker: < 10 % der Energie (DAG/DDG/DGE-Konsensus 2018, WHO 2015).
+//  - Sportziele (Muskelaufbau/Definieren): siehe Kommentar bei GOALS.
 
 export const NUTRIENTS = [
   // key, Label, Einheit, Art: target = Richtwert erreichen, min = mindestens, max = höchstens
@@ -33,10 +34,26 @@ export const PAL_LEVELS = [
   { value: 2.2, label: 'Körperlich anstrengend', hint: 'z. B. Bau, Landwirtschaft, Leistungssport (PAL 2,0–2,4)' },
 ];
 
+// Sportliche Ziele (nur sinnvoll mit regelmäßigem Krafttraining):
+//  - Muskelaufbau: Überschuss 10–20 % (Iraki et al. 2019, Ziel +0,25–0,5 % KG/Woche) -> hier +10 %;
+//    Protein 1,6 g/kg (Morton et al. 2018: darüber kein weiterer Zuwachs an fettfreier Masse;
+//    ISSN 2017: 1,4–2,0 g/kg).
+//  - Definieren (Fett verlieren, Muskeln halten): −0,5 bis −1 % KG/Woche (Helms et al. 2014) -> hier −15 %
+//    (≈ unteres Ende); Protein 2,3–3,1 g/kg fettfreie Masse (Helms 2014, ISSN 2017) ≈ 2,0 g/kg
+//    Körpergewicht bei üblichem Körperfettanteil (eigene Umrechnung); Fett 15–30 % -> 25 %.
+//  Kohlenhydrate bei beiden: Rest der Energie.
 export const GOALS = [
   { value: 'lose', label: 'Abnehmen', delta: -500, hint: 'ca. −500 kcal/Tag (grobe Faustregel)' },
   { value: 'keep', label: 'Gewicht halten', delta: 0, hint: '' },
   { value: 'gain', label: 'Zunehmen', delta: 300, hint: 'ca. +300 kcal/Tag (grobe Faustregel)' },
+  {
+    value: 'muscle', label: 'Muskelaufbau', factor: 0.1, proteinPerKg: 1.6, fatShare: 0.3, sport: true,
+    hint: '+10 % Energie, Protein 1,6 g/kg – nur mit regelmäßigem Krafttraining sinnvoll',
+  },
+  {
+    value: 'cut', label: 'Muskeln definieren', factor: -0.15, proteinPerKg: 2.0, fatShare: 0.25, sport: true,
+    hint: '−15 % Energie, Protein 2,0 g/kg, Fett 25 % – mit Krafttraining, um Muskeln zu halten',
+  },
 ];
 
 export const DEFAULT_PROFILE = {
@@ -59,21 +76,33 @@ export function bmr(p) {
   return base - 78; // divers/keine Angabe: Mittelwert beider Konstanten
 }
 
+export function goalOf(p) {
+  return GOALS.find((g) => g.value === p.goal) || GOALS[1];
+}
+
 export function proteinPerKg(p) {
   if (p.proteinPerKg) return p.proteinPerKg;
+  const g = goalOf(p);
+  if (g.proteinPerKg) return g.proteinPerKg;
   return p.age >= 65 ? 1.0 : 0.8;
 }
 
 export function computeTargets(p) {
   const b = bmr(p);
   const tdee = b * p.pal;
-  const goal = GOALS.find((g) => g.value === p.goal) || GOALS[1];
-  const kcal = Math.max(1200, Math.round((tdee + goal.delta) / 10) * 10);
+  const goal = goalOf(p);
+  const raw = goal.factor !== undefined ? tdee * (1 + goal.factor) : tdee + goal.delta;
+  const kcal = Math.max(1200, Math.round(raw / 10) * 10);
+  const protein = Math.round(proteinPerKg(p) * p.weight);
+  const fatShare = goal.fatShare ?? 0.3;
+  const fat = Math.round((kcal * fatShare) / 9);
+  // Sportziele: Kohlenhydrate = Rest der Energie; sonst DGE-Richtwert 50 %
+  const carbs = goal.sport ? Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4)) : Math.round((kcal * 0.5) / 4);
   const t = {
     k: kcal,
-    pr: Math.round(proteinPerKg(p) * p.weight),
-    f: Math.round((kcal * 0.3) / 9),
-    ch: Math.round((kcal * 0.5) / 4),
+    pr: protein,
+    f: fat,
+    ch: carbs,
     fi: 30,
     sf: Math.round((kcal * 0.1) / 9),
     su: Math.round((kcal * 0.1) / 4),
@@ -83,12 +112,29 @@ export function computeTargets(p) {
   for (const [k, v] of Object.entries(p.overrides || {})) {
     if (v !== null && v !== '' && !Number.isNaN(Number(v))) t[k] = Number(v);
   }
-  return { targets: t, auto, bmr: Math.round(b), tdee: Math.round(tdee), floorApplied: kcal === 1200 && tdee + goal.delta < 1200 };
+  return { targets: t, auto, bmr: Math.round(b), tdee: Math.round(tdee), floorApplied: kcal === 1200 && raw < 1200 };
+}
+
+/** Erklärtexte je nach Ziel (Sportziele haben andere Protein-/Fett-/KH-Logik). */
+export function targetNotes(p) {
+  const g = goalOf(p);
+  if (!g.sport) return TARGET_NOTES;
+  const notes = { ...TARGET_NOTES };
+  if (g.value === 'muscle') {
+    notes.k = 'Bedarf (Mifflin-St Jeor × PAL) + 10 %. Empfehlung für Muskelaufbau: 10–20 % Überschuss, Gewichtszunahme ca. 0,25–0,5 % des Körpergewichts pro Woche (Iraki et al. 2019). Nimmst du schneller zu, Ziel senken.';
+    notes.pr = 'Muskelaufbau: 1,6 g je kg Körpergewicht. Darüber wurde im Mittel kein zusätzlicher Muskelzuwachs gemessen (Morton et al. 2018); ISSN empfiehlt 1,4–2,0 g/kg. Wirkt nur zusammen mit Krafttraining.';
+  } else {
+    notes.k = 'Bedarf (Mifflin-St Jeor × PAL) − 15 %. Empfehlung zum Definieren: 0,5–1 % des Körpergewichts pro Woche abnehmen, damit möglichst wenig Muskulatur verloren geht (Helms et al. 2014). Die −15 % liegen grob am unteren Ende.';
+    notes.pr = 'Definieren: 2,0 g je kg Körpergewicht. Studien nennen 2,3–3,1 g je kg fettfreie Masse (Helms et al. 2014, ISSN 2017) – bei üblichem Körperfettanteil sind das ungefähr 2 g je kg Körpergewicht (Näherung). Bei deutlichem Übergewicht ist das zu hoch gerechnet; dann lieber einen eigenen Wert eintragen.';
+    notes.f = 'Definieren: 25 % der Energie (Empfehlung 15–30 %, Helms et al. 2014), damit mehr Platz für Kohlenhydrate bleibt.';
+  }
+  notes.ch = 'Sportziel: Kohlenhydrate sind der Rest der Energie nach Protein und Fett. Sie liefern die Energie fürs Training.';
+  return notes;
 }
 
 export const TARGET_NOTES = {
   k: 'Grundumsatz (Mifflin-St Jeor) × PAL ± Ziel. Individuelle Abweichung von ±10 % und mehr ist normal.',
-  pr: 'DGE/ÖGE: 0,8 g je kg Körpergewicht (ab 65 J.: 1,0 g/kg, Schätzwert). Wer viel Kraftsport macht, kann einen eigenen Wert setzen.',
+  pr: 'DGE/ÖGE: 0,8 g je kg Körpergewicht (ab 65 J.: 1,0 g/kg, Schätzwert). Wer regelmäßig Krafttraining macht, wählt besser das Ziel „Muskelaufbau“ oder „Muskeln definieren“.',
   ch: 'Richtwert: mehr als 50 % der Energie. Der Balken zeigt 50 %.',
   f: 'Richtwert: 30 % der Energie (DGE: 30–35 % je nach Aktivität).',
   fi: 'DGE/ÖGE: mindestens 30 g pro Tag.',

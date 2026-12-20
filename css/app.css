@@ -253,6 +253,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 /* Formulare */
 .form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form .full { grid-column: 1 / -1; }
+#profileForm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#profileForm input { min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label, .field .lbl { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .seg { display: flex; background: var(--surface-2); border-radius: 12px; padding: 3px; gap: 3px; }

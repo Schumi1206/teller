@@ -1,6 +1,6 @@
 // Teller – App-Logik (Vanilla JS, keine Build-Schritte nötig).
 import {
-  NUTRIENTS, NUTRIENT_KEYS, PAL_LEVELS, GOALS, DEFAULT_PROFILE, TARGET_NOTES,
+  NUTRIENTS, NUTRIENT_KEYS, PAL_LEVELS, GOALS, DEFAULT_PROFILE, targetNotes, goalOf,
   computeTargets, dayTotals, mealTotals, itemNutrients, fmt, meterState, proteinPerKg,
 } from './nutrition.js';
 import {
@@ -101,7 +101,7 @@ function meterHTML(n, value, target, unknown, opts = {}) {
     <div class="meter-track"><div class="meter-fill" style="width:${fillPct.toFixed(1)}%"></div>${st.ratio > 1 ? `<div class="meter-target" style="left:calc(${targetPct.toFixed(1)}% - 1px)" title="Zielwert"></div>` : ''}</div>
     <div class="meter-status">${st.icon ? `<span class="badge" aria-hidden="true">${st.icon}</span>` : ''}<span>${esc(st.icon ? st.label + ' · ' : '')}${esc(rest)}</span>
       ${unknown ? `<span class="unknown-hint">· Werte teils unbekannt</span>` : ''}</div>
-    ${open && !opts.compact ? `<div class="meter-note">${esc(TARGET_NOTES[n.key])}</div>` : ''}
+    ${open && !opts.compact ? `<div class="meter-note">${esc(targetNotes(state.profile)[n.key])}</div>` : ''}
   </div>`;
 }
 
@@ -214,7 +214,7 @@ async function renderProfile() {
   const p = state.profile;
   const { targets: t, auto, bmr, tdee, floorApplied } = targets();
   const pal = PAL_LEVELS.find((x) => x.value === p.pal) || PAL_LEVELS[1];
-  const goal = GOALS.find((g) => g.value === p.goal) || GOALS[1];
+  const goal = goalOf(p);
   const cached = await recognizer.modelCached();
   const customs = allFoods().filter((f) => f.src === 'EIGEN');
   const meta = foodsMeta();
@@ -228,7 +228,7 @@ async function renderProfile() {
       <div class="field"><label for="pAge">Alter (Jahre)</label><input id="pAge" type="number" inputmode="numeric" min="14" max="110" value="${p.age}" data-field="age"></div>
       <div class="field"><label for="pHeight">Größe (cm)</label><input id="pHeight" type="number" inputmode="numeric" min="120" max="230" value="${p.height}" data-field="height"></div>
       <div class="field"><label for="pWeight">Gewicht (kg)</label><input id="pWeight" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${p.weight}" data-field="weight"></div>
-      <div class="field"><label for="pGoal">Ziel</label><select id="pGoal" data-field="goal">${GOALS.map((g) => `<option value="${g.value}" ${g.value === p.goal ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}</select></div>
+      <div class="field full"><label for="pGoal">Ziel</label><select id="pGoal" data-field="goal">${GOALS.map((g) => `<option value="${g.value}" ${g.value === p.goal ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}</select></div>
       <div class="field full"><label for="pPal">Aktivität im Alltag</label>
         <select id="pPal" data-field="pal">${PAL_LEVELS.map((l) => `<option value="${l.value}" ${l.value === p.pal ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}</select>
         <span class="tiny muted">${esc(pal.hint)}</span></div>
@@ -238,18 +238,19 @@ async function renderProfile() {
       <span class="muted">× Aktivität (PAL ${String(p.pal).replace('.', ',')})</span><span>${fmt(tdee, 'kcal')} kcal</span>
       <span class="muted">Ziel: ${esc(goal.label)}${goal.hint ? ` (${esc(goal.hint)})` : ''}</span><span>${fmt(auto.k, 'kcal')} kcal</span>
     </div>
+    ${goal.sport ? `<div class="notice" style="margin-top:10px">Dieses Ziel setzt regelmäßiges Krafttraining voraus – ${goal.value === 'muscle' ? 'ohne Trainingsreiz wird der Überschuss großteils als Fett gespeichert' : 'ohne Trainingsreiz geht beim Abnehmen mehr Muskulatur verloren'}. Die Werte sind Orientierungen aus Sportstudien, keine Garantie.</div>` : ''}
     ${floorApplied ? `<div class="notice warn" style="margin-top:10px">Der Wert wurde auf 1.200 kcal angehoben (Sicherheitsuntergrenze der App). Für stärkere Defizite bitte ärztlich begleiten lassen.</div>` : ''}
     <p class="tiny muted" style="margin:10px 0 0">Formeln liefern Durchschnittswerte; dein tatsächlicher Bedarf kann um 10 % und mehr abweichen. Beobachte dein Gewicht über einige Wochen und passe das Ziel unten bei Bedarf an.</p>
   </div>
 
   <div class="card">
     <h3>Tagesziele</h3>
-    <p class="tiny muted" style="margin:-4px 0 8px">Automatisch nach DGE/ÖGE-Referenzwerten. Eigene Werte (z. B. von deiner Ernährungsberatung) kannst du rechts eintragen – leer lassen = automatisch.</p>
+    <p class="tiny muted" style="margin:-4px 0 8px">${goal.sport ? `Automatisch: Protein, Fett und Energie nach Sportstudien (Ziel „${esc(goal.label)}“), Kohlenhydrate = Rest der Energie, übrige Werte nach DGE/ÖGE.` : 'Automatisch nach DGE/ÖGE-Referenzwerten.'} Eigene Werte (z. B. von deiner Ernährungsberatung) kannst du rechts eintragen – leer lassen = automatisch.</p>
     <table class="targets">
       <thead><tr><th>Nährstoff</th><th class="num">Auto</th><th class="num">Eigener Wert</th></tr></thead>
       <tbody>
       ${NUTRIENTS.map((n) => `<tr>
-        <td>${esc(n.label)}<br><span class="tiny muted">${n.kind === 'max' ? 'Obergrenze' : n.kind === 'min' ? 'Mindestmenge' : 'Richtwert'}${n.key === 'pr' ? ` · ${String(proteinPerKg(p)).replace('.', ',')} g/kg` : ''}</span></td>
+        <td>${esc(n.label)}<br><span class="tiny muted">${n.kind === 'max' ? 'Obergrenze' : n.kind === 'min' ? 'Mindestmenge' : 'Richtwert'}${n.key === 'pr' ? ` · ${proteinPerKg(p).toFixed(1).replace('.', ',')} g/kg` : ''}${n.key === 'ch' && goal.sport ? ' · Rest der Energie' : ''}${n.key === 'f' && goal.fatShare ? ` · ${Math.round(goal.fatShare * 100)} % der Energie` : ''}</span></td>
         <td class="num">${fmt(auto[n.key], n.unit)} ${n.unit}</td>
         <td class="num"><input type="number" inputmode="decimal" step="any" min="0" placeholder="auto" value="${p.overrides?.[n.key] ?? ''}" data-override="${n.key}" aria-label="Eigener Wert ${esc(n.label)}"></td></tr>`).join('')}
       </tbody>
@@ -290,7 +291,8 @@ async function renderProfile() {
       <p class="muted">Eigener Test mit 960 Fotos aus dem Food-101-Datensatz (24 Gerichtsarten mit Gegenstück in der Datenbank): Der erste Vorschlag war in 55 % der Fälle passend, unter den ersten fünf in 82 %. Gut: Pizza, Burger, Pfannkuchen, Risotto, Steak. Schwach: Hummus, Krapfen, Chicken Wings. Für typisch österreichische Gerichte gibt es keine Messung.</p>
       <p class="muted"> Bestätigte Fotos werden lokal gespeichert und helfen bei ähnlichen Gerichten beim nächsten Mal.</p></details>
     <details><summary>Woher kommen die Tagesziele?</summary>
-      <p class="muted">DGE/ÖGE-Referenzwerte: Protein 0,8 g/kg (ab 65: 1,0 g/kg), Fett 30 % der Energie, ges. Fettsäuren max. 10 %, Kohlenhydrate &gt; 50 %, Ballaststoffe mind. 30 g, Salz bis 6 g. Freie Zucker &lt; 10 % der Energie (DAG/DDG/DGE 2018). Energie: Mifflin-St Jeor × PAL.</p></details>
+      <p class="muted">DGE/ÖGE-Referenzwerte: Protein 0,8 g/kg (ab 65: 1,0 g/kg), Fett 30 % der Energie, ges. Fettsäuren max. 10 %, Kohlenhydrate &gt; 50 %, Ballaststoffe mind. 30 g, Salz bis 6 g. Freie Zucker &lt; 10 % der Energie (DAG/DDG/DGE 2018). Energie: Mifflin-St Jeor × PAL.</p>
+      <p class="muted">Muskelaufbau: +10 % Energie (Empfehlung 10–20 % Überschuss, Zunahme ca. 0,25–0,5 % des Körpergewichts pro Woche; Iraki et al. 2019), Protein 1,6 g/kg (Morton et al. 2018; ISSN 2017: 1,4–2,0 g/kg). Muskeln definieren: −15 % Energie (Ziel: 0,5–1 % des Körpergewichts pro Woche abnehmen; Helms et al. 2014), Protein 2,0 g/kg (Näherung für 2,3–3,1 g/kg fettfreie Masse), Fett 25 %. Bei beiden: Kohlenhydrate = Rest. Beides nur mit Krafttraining sinnvoll.</p></details>
   </div>
   <p class="foot">Teller · lokal &amp; offline · keine medizinische Beratung</p>
   `;
@@ -720,7 +722,7 @@ document.addEventListener('click', async (ev) => {
     case 'note': {
       const k = el.dataset.key;
       state.openNotes.has(k) ? state.openNotes.delete(k) : state.openNotes.add(k);
-      if (k === 'k') return toast(TARGET_NOTES.k, 6000);
+      if (k === 'k') return toast(targetNotes(state.profile).k, 8000);
       return render();
     }
     case 'capture': return $('#fileCamera').click();

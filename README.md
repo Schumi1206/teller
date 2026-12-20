@@ -18,7 +18,7 @@ Alles läuft im Browser auf dem Gerät: keine Cloud, kein Konto. Fotos und Daten
   Rezepte lassen sich in Zutaten aufteilen und einzeln anpassen.
 - **Suche mit regionalen Begriffen**: Topfen, Obers, Paradeiser, Hendl, Faschiertes, Erdäpfel, Palatschinken …
 - **Eigene Lebensmittel** (z. B. Werte von der Verpackung).
-- **Profil & Tagesbedarf** mit Balken; eigene Zielwerte möglich.
+- **Profil & Tagesbedarf** mit Balken; Ziele: Gewicht halten, Abnehmen, Zunehmen, Muskelaufbau, Muskeln definieren; eigene Zielwerte möglich.
 - **Verlauf** (14 Tage), **Sicherung** als JSON exportieren/importieren.
 - **Offline**: Service Worker cacht App, Datenbank, Laufzeit und Modell.
 
@@ -52,6 +52,16 @@ Alles läuft im Browser auf dem Gerät: keine Cloud, kein Konto. Fotos und Daten
 
 Mifflin-St Jeor gilt als genaueste der gängigen Formeln (Frankenfield et al. 2005), weicht individuell aber oft um ±10 % ab.
 Alle Ziele lassen sich im Profil überschreiben.
+
+### Sportziele (nur mit regelmäßigem Krafttraining sinnvoll)
+
+| Ziel | Energie | Protein | Fett | Kohlenhydrate |
+|---|---|---|---|---|
+| Muskelaufbau | Bedarf **+10 %** (Empfehlung 10–20 % Überschuss, Zunahme ca. 0,25–0,5 % des Körpergewichts pro Woche – Iraki et al. 2019) | **1,6 g/kg** Körpergewicht (Morton et al. 2018: darüber im Mittel kein zusätzlicher Zuwachs; ISSN 2017: 1,4–2,0 g/kg) | 30 % | Rest der Energie |
+| Muskeln definieren | Bedarf **−15 %** (Ziel: 0,5–1 % des Körpergewichts pro Woche abnehmen – Helms et al. 2014; −15 % liegt grob am unteren Ende) | **2,0 g/kg** Körpergewicht (Näherung für 2,3–3,1 g/kg *fettfreie* Masse – Helms et al. 2014, ISSN 2017; bei starkem Übergewicht zu hoch) | 25 % (Empfehlung 15–30 %) | Rest der Energie |
+
+Die konkreten Zahlen (+10 %, −15 %, 2,0 g/kg) sind von der App gewählte Punkte innerhalb der Studienbereiche, keine
+offiziellen Empfehlungen einer Fachgesellschaft. Ballaststoffe, gesättigte Fettsäuren, Zucker und Salz bleiben wie oben.
 
 ## Starten
 
@@ -108,6 +118,9 @@ Neue Rezepte/Portionsregeln: in `tools/build_foods.py` (`RECIPES`, `PORTION_RULE
 - Laufzeit: ONNX Runtime Web (Microsoft, MIT).
 - Referenzwerte: DGE/ÖGE-Referenzwerte für die Nährstoffzufuhr; Konsensuspapier Zucker DAG/DDG/DGE 2018;
   DGE-Stellungnahme Speisesalz 2016.
+- Sportziele: Jäger et al. 2017, ISSN Position Stand: Protein and Exercise (JISSN 14:20);
+  Morton et al. 2018, Br J Sports Med 52:376–384; Helms, Aragon, Fitschen 2014, JISSN 11:20;
+  Iraki et al. 2019, Sports 7(7):154.
 - Testbilder für die Messung: Food-101 (Bossard et al., ECCV 2014) – nicht Teil der App.
 
 Keine medizinische Beratung. Bei Erkrankungen, Essstörungen, Schwangerschaft oder starkem Abnehmen bitte
