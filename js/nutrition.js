@@ -10,7 +10,7 @@
 //  - Ballaststoffe: mind. 30 g/Tag.
 //  - Speisesalz: Orientierungswert bis 6 g/Tag.
 //  - Freie Zucker: < 10 % der Energie (DAG/DDG/DGE-Konsensus 2018, WHO 2015).
-//  - Sportziele (Muskelaufbau/Definieren): siehe Kommentar bei GOALS.
+//  - Sportziele (Muskelaufbau, Fett ab & Muskeln auf, Definieren): siehe Kommentar bei GOALS.
 
 export const NUTRIENTS = [
   // key, Label, Einheit, Art: target = Richtwert erreichen, min = mindestens, max = höchstens
@@ -38,21 +38,43 @@ export const PAL_LEVELS = [
 //  - Muskelaufbau: Überschuss 10–20 % (Iraki et al. 2019, Ziel +0,25–0,5 % KG/Woche) -> hier +10 %;
 //    Protein 1,6 g/kg (Morton et al. 2018: darüber kein weiterer Zuwachs an fettfreier Masse;
 //    ISSN 2017: 1,4–2,0 g/kg).
+//  - Fett ab & Muskeln auf (Rekomposition): kleines Defizit, deutlich unter ~500 kcal/Tag
+//    (Murphy & Koehler: größere Defizite bremsen den Muskelzuwachs; Garthe et al. 2011: bei 0,7 %/Woche
+//    noch Zuwachs, bei 1,4 % nicht) -> hier −10 %, Korridor 0 bis −0,5 %/Woche (eigene Ableitung).
 //  - Definieren (Fett verlieren, Muskeln halten): −0,5 bis −1 % KG/Woche (Helms et al. 2014) -> hier −15 %
 //    (≈ unteres Ende); Protein 2,3–3,1 g/kg fettfreie Masse (Helms 2014, ISSN 2017) ≈ 2,0 g/kg
 //    Körpergewicht bei üblichem Körperfettanteil (eigene Umrechnung); Fett 15–30 % -> 25 %.
-//  Kohlenhydrate bei beiden: Rest der Energie.
+//  Kohlenhydrate bei allen drei: Rest der Energie.
+//
+// rate / rateKg: Zielkorridor für die Gewichtsveränderung pro Woche (Trend), [untere, obere Grenze]
+//  in % des Körpergewichts bzw. kg. Quelle bzw. Annahme steht in rateNote.
 export const GOALS = [
-  { value: 'lose', label: 'Abnehmen', delta: -500, hint: 'ca. −500 kcal/Tag (grobe Faustregel)' },
-  { value: 'keep', label: 'Gewicht halten', delta: 0, hint: '' },
-  { value: 'gain', label: 'Zunehmen', delta: 300, hint: 'ca. +300 kcal/Tag (grobe Faustregel)' },
+  {
+    value: 'lose', label: 'Abnehmen', delta: -500, hint: 'ca. −500 kcal/Tag (grobe Faustregel)',
+    rateKg: [-1, -0.5], rateNote: 'NHS/NICE: 0,5–1 kg pro Woche',
+  },
+  {
+    value: 'keep', label: 'Gewicht halten', delta: 0, hint: '',
+    rate: [-0.25, 0.25], rateNote: 'App-Annahme: bis ±0,25 % pro Woche gilt als stabil',
+  },
+  {
+    value: 'gain', label: 'Zunehmen', delta: 300, hint: 'ca. +300 kcal/Tag (grobe Faustregel)',
+    rate: [0.25, 0.5], rateNote: 'Orientierung wie Muskelaufbau (Iraki et al. 2019)',
+  },
   {
     value: 'muscle', label: 'Muskelaufbau', factor: 0.1, proteinPerKg: 1.6, fatShare: 0.3, sport: true,
     hint: '+10 % Energie, Protein 1,6 g/kg – nur mit regelmäßigem Krafttraining sinnvoll',
+    rate: [0.25, 0.5], rateNote: 'Iraki et al. 2019: +0,25–0,5 % pro Woche',
+  },
+  {
+    value: 'recomp', label: 'Fett ab & Muskeln auf', factor: -0.1, proteinPerKg: 2.0, fatShare: 0.25, sport: true,
+    hint: '−10 % Energie, Protein 2,0 g/kg, Fett 25 % – nur mit Krafttraining; Bauchumfang mitbeobachten',
+    rate: [-0.5, 0], rateNote: 'abgeleitet aus Studien (Murphy & Koehler, Garthe 2011, Helms 2014) – keine offizielle Empfehlung',
   },
   {
     value: 'cut', label: 'Muskeln definieren', factor: -0.15, proteinPerKg: 2.0, fatShare: 0.25, sport: true,
     hint: '−15 % Energie, Protein 2,0 g/kg, Fett 25 % – mit Krafttraining, um Muskeln zu halten',
+    rate: [-1, -0.5], rateNote: 'Helms et al. 2014: −0,5 bis −1 % pro Woche',
   },
 ];
 
@@ -123,6 +145,10 @@ export function targetNotes(p) {
   if (g.value === 'muscle') {
     notes.k = 'Bedarf (Mifflin-St Jeor × PAL) + 10 %. Empfehlung für Muskelaufbau: 10–20 % Überschuss, Gewichtszunahme ca. 0,25–0,5 % des Körpergewichts pro Woche (Iraki et al. 2019). Nimmst du schneller zu, Ziel senken.';
     notes.pr = 'Muskelaufbau: 1,6 g je kg Körpergewicht. Darüber wurde im Mittel kein zusätzlicher Muskelzuwachs gemessen (Morton et al. 2018); ISSN empfiehlt 1,4–2,0 g/kg. Wirkt nur zusammen mit Krafttraining.';
+  } else if (g.value === 'recomp') {
+    notes.k = 'Bedarf (Mifflin-St Jeor × PAL) − 10 %. Ein kleines Defizit: Größere Defizite (um 500 kcal/Tag und mehr) bremsen den Muskelzuwachs deutlich (Meta-Analyse Murphy & Koehler). Zielkorridor: Gewicht 0 bis −0,5 % pro Woche.';
+    notes.pr = 'Fett ab & Muskeln auf: 2,0 g je kg Körpergewicht – im Defizit wird mehr Protein empfohlen (2,3–3,1 g je kg fettfreie Masse, Helms et al. 2014). Bei deutlichem Übergewicht zu hoch gerechnet; dann eigenen Wert eintragen.';
+    notes.f = 'Fett ab & Muskeln auf: 25 % der Energie (Empfehlung 15–30 %, Helms et al. 2014).';
   } else {
     notes.k = 'Bedarf (Mifflin-St Jeor × PAL) − 15 %. Empfehlung zum Definieren: 0,5–1 % des Körpergewichts pro Woche abnehmen, damit möglichst wenig Muskulatur verloren geht (Helms et al. 2014). Die −15 % liegen grob am unteren Ende.';
     notes.pr = 'Definieren: 2,0 g je kg Körpergewicht. Studien nennen 2,3–3,1 g je kg fettfreie Masse (Helms et al. 2014, ISSN 2017) – bei üblichem Körperfettanteil sind das ungefähr 2 g je kg Körpergewicht (Näherung). Bei deutlichem Übergewicht ist das zu hoch gerechnet; dann lieber einen eigenen Wert eintragen.';
@@ -134,7 +160,7 @@ export function targetNotes(p) {
 
 export const TARGET_NOTES = {
   k: 'Grundumsatz (Mifflin-St Jeor) × PAL ± Ziel. Individuelle Abweichung von ±10 % und mehr ist normal.',
-  pr: 'DGE/ÖGE: 0,8 g je kg Körpergewicht (ab 65 J.: 1,0 g/kg, Schätzwert). Wer regelmäßig Krafttraining macht, wählt besser das Ziel „Muskelaufbau“ oder „Muskeln definieren“.',
+  pr: 'DGE/ÖGE: 0,8 g je kg Körpergewicht (ab 65 J.: 1,0 g/kg, Schätzwert). Wer regelmäßig Krafttraining macht, wählt besser eines der Sportziele (Muskelaufbau, Fett ab & Muskeln auf, Definieren).',
   ch: 'Richtwert: mehr als 50 % der Energie. Der Balken zeigt 50 %.',
   f: 'Richtwert: 30 % der Energie (DGE: 30–35 % je nach Aktivität).',
   fi: 'DGE/ÖGE: mindestens 30 g pro Tag.',

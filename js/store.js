@@ -3,7 +3,7 @@
 import { DEFAULT_PROFILE } from './nutrition.js';
 
 const DB_NAME = 'teller';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2: Körperwerte (Gewicht, Bauchumfang)
 let dbPromise = null;
 
 function openDB() {
@@ -19,9 +19,21 @@ function openDB() {
       if (!db.objectStoreNames.contains('customFoods')) {
         db.createObjectStore('customFoods', { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains('body')) {
+        db.createObjectStore('body', { keyPath: 'date' }); // ein Eintrag pro Tag
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Ein anderer Tab mit neuerer Version will upgraden -> Verbindung freigeben.
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
+    req.onblocked = () => console.warn('IndexedDB-Upgrade wartet: bitte andere Teller-Tabs schließen.');
   });
   return dbPromise;
 }
@@ -96,6 +108,36 @@ export const customFoods = {
   },
 };
 
+// ---------- Körperwerte (Gewicht, Bauchumfang) ----------
+export const body = {
+  async all() {
+    const list = await tx('body', 'readonly', (s) => reqP(s.getAll()));
+    return list.sort((a, b) => a.date.localeCompare(b.date));
+  },
+  async get(date) {
+    return tx('body', 'readonly', (s) => reqP(s.get(date)));
+  },
+  async put(e) {
+    return tx('body', 'readwrite', (s) => reqP(s.put(e)));
+  },
+  async delete(date) {
+    return tx('body', 'readwrite', (s) => reqP(s.delete(date)));
+  },
+};
+
+// ---------- Favoriten (Lebensmittel-IDs) ----------
+const FAV_KEY = 'teller.favs';
+export function loadFavs() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+export function saveFavs(set) {
+  localStorage.setItem(FAV_KEY, JSON.stringify([...set]));
+}
+
 // ---------- Profil ----------
 const PROFILE_KEY = 'teller.profile';
 export function loadProfile() {
@@ -136,6 +178,8 @@ export async function exportAll() {
     exported: new Date().toISOString(),
     profile: loadProfile(),
     customFoods: await customFoods.all(),
+    body: await body.all(),
+    favs: [...loadFavs()],
     meals: out,
   };
 }
@@ -144,6 +188,8 @@ export async function importAll(data) {
   if (!data || data.app !== 'teller') throw new Error('Keine gültige Teller-Sicherung');
   if (data.profile) saveProfile(data.profile);
   for (const f of data.customFoods || []) await customFoods.put(f);
+  for (const e of data.body || []) if (e?.date) await body.put(e);
+  if (Array.isArray(data.favs)) saveFavs(new Set([...loadFavs(), ...data.favs]));
   let n = 0;
   for (const m of data.meals || []) {
     const copy = { ...m };

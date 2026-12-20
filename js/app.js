@@ -4,9 +4,11 @@ import {
   computeTargets, dayTotals, mealTotals, itemNutrients, fmt, meterState, proteinPerKg,
 } from './nutrition.js';
 import {
-  meals as mealStore, customFoods, loadProfile, saveProfile, uid, localDate,
+  meals as mealStore, customFoods, body as bodyStore, loadFavs, saveFavs, loadProfile, saveProfile, uid, localDate,
   exportAll, importAll, requestPersistence,
 } from './store.js';
+import { trend as weightTrend, movingAvg, corridorOf, assess, waistChange, weightEntries } from './body.js';
+import { drawWeightChart } from './chart.js';
 import {
   loadFoods, searchFoods, getFood, variantsOf, per100Of, sourceLabel, foodsMeta,
   addCustomToIndex, removeCustomFromIndex, allFoods,
@@ -24,12 +26,19 @@ const state = {
   recog: { status: 'idle', progress: 0, text: '', result: null, error: null },
   pickerCb: null,
   photoURLs: new Map(),
+  favs: loadFavs(),
 };
 if (!state.profile) state.profile = { ...DEFAULT_PROFILE };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SLOTS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snack'];
+// Kochfett-Schnellknöpfe. Löffelmengen sind Schätzwerte (Küchentabellen nennen 10–15 g je EL Öl, 15–20 g je EL Butter).
+const COOK_FAT = {
+  'oil-el': { id: '600', add: 12, portion: 12, label: '1 EL Öl', name: 'Öl zum Kochen (Rapsöl)' },
+  'oil-tl': { id: '600', add: 4, portion: 12, label: '1 TL Öl', name: 'Öl zum Kochen (Rapsöl)' },
+  'butter-el': { id: '49', add: 15, portion: 15, label: '1 EL Butter', name: 'Butter zum Kochen' },
+};
 
 function targets() {
   return computeTargets(state.profile);
@@ -46,6 +55,13 @@ function toast(msg, ms = 2600) {
 function shortName(n) {
   // "Pizza Margherita, gebacken" -> "Pizza Margherita"; Klammerzusätze entfernen
   return n.replace(/\s*\((ohne|mit) Zu[^)]*\)/g, '').replace(/,\s*(zubereitet|gebacken|gekocht)$/, '').trim();
+}
+
+/** Automatischer Mahlzeit-Name: Komponenten ohne Kochfett (sofern noch etwas anderes dabei ist). */
+function autoTitle(items) {
+  const main = items.filter((i) => !i.cook);
+  const names = (main.length ? main : items).map((i) => shortName(i.name)).join(', ');
+  return main.length && main.length < items.length ? `${names} + Kochfett` : names;
 }
 
 function guessSlot(d = new Date()) {
@@ -71,6 +87,20 @@ function shiftDate(iso, days) {
   const d = new Date(iso + 'T12:00:00');
   d.setDate(d.getDate() + days);
   return localDate(d);
+}
+
+const MINUS = '\u2212';
+/** Vorzeichen-Zahl im österreichischen Format; fixed=true -> immer `digits` Nachkommastellen. */
+function signed(v, digits = 1, fixed = true) {
+  const r = Number(Number(v).toFixed(digits));
+  const abs = Math.abs(r).toLocaleString('de-AT', { minimumFractionDigits: fixed ? digits : 0, maximumFractionDigits: digits });
+  return r > 0 ? `+${abs}` : r < 0 ? `${MINUS}${abs}` : abs;
+}
+const dec1 = (v) => Number(v).toLocaleString('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** Bereich "langsam bis schnell": bei Abnahme-Zielen z. B. "−0,5 bis −1 kg". */
+function rangeText(lo, hi, unit) {
+  const [a, b] = hi <= 0 ? [hi, lo] : [lo, hi];
+  return `${signed(a, 2, false)} bis ${signed(b, 2, false)} ${unit}`;
 }
 
 function photoURL(meal) {
@@ -125,7 +155,7 @@ async function renderToday() {
             bySlot.get(s).map((m) => {
               const mt = mealTotals(m);
               const url = photoURL(m);
-              const title = m.title || m.items.map((i) => shortName(i.name)).join(', ') || 'Ohne Inhalt';
+              const title = m.title || autoTitle(m.items) || 'Ohne Inhalt';
               const time = new Date(m.ts).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
               return `<button class="meal" data-action="open-meal" data-id="${m.id}">
                 ${url ? `<img src="${url}" alt="">` : `<span class="ph" aria-hidden="true">🍽</span>`}
@@ -161,12 +191,81 @@ async function renderToday() {
 }
 
 // ---------------------------------------------------------------- Verlauf
+async function bodyCardHTML(entries) {
+  const today = localDate();
+  const todayEntry = entries.find((e) => e.date === today);
+  const p = state.profile;
+  const goal = goalOf(p);
+  const w = weightEntries(entries);
+  const lastW = w.length ? Number(w[w.length - 1].weight) : p.weight;
+  const corr = corridorOf(p, lastW);
+  const tr = weightTrend(entries, today);
+  const a = assess(tr, corr);
+  const wc = waistChange(entries);
+  const corrText = `Zielkorridor für „${esc(goal.label)}“: ${rangeText(corr.loKg, corr.hiKg, 'kg')} pro Woche (${rangeText(corr.lo, corr.hi, '%')}) – ${esc(corr.note)}.`;
+  const status = tr
+    ? `<div class="trend state-${a.state}"><span class="badge" aria-hidden="true">${a.icon}</span>
+        <span><b>${signed(tr.kgPerWeek, 2)} kg pro Woche</b> (${signed(tr.pctPerWeek, 2)} %) · <span class="trend-label">${esc(a.label)}</span><br>
+        <span class="tiny muted">Trend der letzten 3 Wochen aus ${tr.n} Messungen.</span></span></div>`
+    : `<div class="trend state-info"><span class="badge" aria-hidden="true">i</span><span class="small">Für eine Tempo-Einschätzung brauche ich mind. 4 Messungen über mind. 7 Tage${w.length ? ` (bisher ${w.length})` : ''}.</span></div>`;
+  const waistHTML = wc
+    ? `<p class="small" style="margin:10px 0 0">Bauchumfang: <b>${dec1(wc.last.waist)} cm</b>${wc.delta !== null ? ` · ${signed(wc.delta)} cm seit ${esc(new Date(wc.ref.date + 'T12:00:00').toLocaleDateString('de-AT', { day: 'numeric', month: 'short' }))}` : ' <span class="muted">(Vergleich ab 2 Wochen Abstand)</span>'}</p>`
+    : '';
+  const recompTip = goal.sport
+    ? `<p class="tiny muted" style="margin:8px 0 0">${goal.value === 'recomp'
+      ? 'Gutes Zeichen: Gewicht stabil bis leicht fallend, Bauchumfang sinkt, Kraftwerte im Training steigen. Die Waage allein zeigt Rekomposition schlecht.'
+      : 'Achte neben dem Gewicht auf Bauchumfang und Kraftwerte im Training.'}</p>`
+    : '';
+  const list = entries.slice().reverse();
+  return `<div class="card" id="bodyCard">
+    <h3>Gewicht &amp; Bauchumfang</h3>
+    <form class="form body-form" id="bodyForm">
+      <div class="field"><label for="bWeight">Gewicht (kg)</label><input id="bWeight" name="weight" type="number" inputmode="decimal" step="0.1" min="25" max="350" required value="${todayEntry?.weight ?? ''}" placeholder="${dec1(lastW)}"></div>
+      <div class="field"><label for="bWaist">Bauchumfang (cm)</label><input id="bWaist" name="waist" type="number" inputmode="decimal" step="0.5" min="40" max="250" value="${todayEntry?.waist ?? ''}" placeholder="optional"></div>
+      <div class="field"><label for="bDate">Datum</label><input id="bDate" name="date" type="date" value="${today}" max="${today}" data-action="body-date"></div>
+      <button type="submit" class="btn primary">Speichern</button>
+    </form>
+    <p class="tiny muted" style="margin:8px 0 0">Am besten täglich morgens nach dem Klo wiegen; Tageswerte schwanken stark (Wasser, Salz, Verdauung) – aussagekräftig ist der Trend. Bauchumfang immer an derselben Stelle messen.</p>
+    ${status}
+    <p class="tiny muted" style="margin:6px 0 0">${corrText}</p>
+    ${w.length ? '<div id="weightChart"></div>' : ''}
+    ${w.length ? `<div class="wc-legend" aria-hidden="true"><span><i class="wc-key dot"></i>Tageswert</span><span><i class="wc-key line"></i>7-Tage-Schnitt</span>${w.length > 1 ? '<span><i class="wc-key band"></i>Zielkorridor</span>' : ''}</div>` : ''}
+    ${waistHTML}
+    ${recompTip}
+    ${list.length ? `<details style="margin-top:10px"><summary class="small">Alle Messungen (${list.length})</summary>
+      <table class="targets body-list"><thead><tr><th>Datum</th><th class="num">Gewicht</th><th class="num">Bauch</th><th></th></tr></thead><tbody>
+      ${list.map((e) => `<tr><td>${esc(new Date(e.date + 'T12:00:00').toLocaleDateString('de-AT', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' }))}</td>
+        <td class="num">${e.weight ? dec1(e.weight) + ' kg' : '–'}</td><td class="num">${e.waist ? dec1(e.waist) + ' cm' : '–'}</td>
+        <td class="num"><button class="icon-btn" style="font-size:16px;width:32px;height:32px" data-action="body-delete" data-date="${e.date}" aria-label="Messung vom ${esc(e.date)} löschen">🗑</button></td></tr>`).join('')}
+      </tbody></table></details>` : ''}
+  </div>`;
+}
+
+function drawBodyChart(entries) {
+  const host = $('#weightChart');
+  if (!host) return;
+  const today = localDate();
+  const w = weightEntries(entries);
+  const avg = movingAvg(entries);
+  const lastW = w.length ? Number(w[w.length - 1].weight) : state.profile.weight;
+  const corr = corridorOf(state.profile, lastW);
+  // Korridor ab Beginn des 3-Wochen-Fensters (bzw. erster Messung), Startwert = 7-Tage-Schnitt dort
+  const from = shiftDate(today, -20);
+  const anchorIdx = w.findIndex((e) => e.date >= from);
+  let corridor = null;
+  if (w.length > 1 && anchorIdx >= 0 && anchorIdx < w.length - 1) {
+    corridor = { from: w[anchorIdx].date, start: avg[anchorIdx].avg, loKgWeek: corr.loKg, hiKgWeek: corr.hiKg };
+  }
+  drawWeightChart(host, { points: w, avg, today, corridor });
+}
+
 async function renderHistory() {
   const view = $('#view-history');
   const days = 14;
   const to = localDate();
   const from = shiftDate(to, -(days - 1));
   const list = await mealStore.range(from, to);
+  const entries = await bodyStore.all();
   const byDate = new Map();
   for (const m of list) {
     if (!byDate.has(m.date)) byDate.set(m.date, []);
@@ -193,13 +292,41 @@ async function renderHistory() {
     </button>`);
   }
   view.innerHTML = `
+    ${await bodyCardHTML(entries)}
     <div class="card">
-      <h3>Letzte 14 Tage</h3>
+      <h3>Essen – letzte 14 Tage</h3>
       <div class="kv" style="margin-bottom:8px"><span class="muted">Ø an erfassten Tagen</span><span>${nDays ? fmt(sumK / nDays, 'kcal') + ' kcal' : '–'}</span>
       <span class="muted">Dein Ziel</span><span>${fmt(t.k, 'kcal')} kcal</span></div>
       ${rows.join('')}
     </div>
     <p class="foot">Tippe auf einen Tag, um ihn zu öffnen.</p>`;
+  drawBodyChart(entries);
+}
+
+async function saveBodyForm(form) {
+  const fd = new FormData(form);
+  const num = (k) => {
+    const v = String(fd.get(k) ?? '').replace(',', '.').trim();
+    return v === '' ? null : Number(v);
+  };
+  const date = String(fd.get('date') || localDate());
+  const weight = num('weight');
+  const waist = num('waist');
+  if (!weight || weight < 25 || weight > 350) return toast('Bitte ein gültiges Gewicht eingeben.');
+  if (waist !== null && (waist < 40 || waist > 250)) return toast('Bauchumfang bitte in cm (40–250).');
+  await bodyStore.put({ date, weight: Math.round(weight * 10) / 10, waist: waist === null ? null : Math.round(waist * 10) / 10, updated: new Date().toISOString() });
+  requestPersistence();
+  // Neueste Messung = aktuelles Profilgewicht (für Tagesziele)
+  const all = weightEntries(await bodyStore.all());
+  const newest = all[all.length - 1];
+  let msg = 'Messung gespeichert';
+  if (newest && newest.date === date && Math.abs(state.profile.weight - newest.weight) >= 0.05) {
+    state.profile.weight = newest.weight;
+    persistProfile();
+    msg += ' · Profilgewicht aktualisiert';
+  }
+  await render();
+  toast(msg);
 }
 
 // ---------------------------------------------------------------- Profil
@@ -238,7 +365,7 @@ async function renderProfile() {
       <span class="muted">× Aktivität (PAL ${String(p.pal).replace('.', ',')})</span><span>${fmt(tdee, 'kcal')} kcal</span>
       <span class="muted">Ziel: ${esc(goal.label)}${goal.hint ? ` (${esc(goal.hint)})` : ''}</span><span>${fmt(auto.k, 'kcal')} kcal</span>
     </div>
-    ${goal.sport ? `<div class="notice" style="margin-top:10px">Dieses Ziel setzt regelmäßiges Krafttraining voraus – ${goal.value === 'muscle' ? 'ohne Trainingsreiz wird der Überschuss großteils als Fett gespeichert' : 'ohne Trainingsreiz geht beim Abnehmen mehr Muskulatur verloren'}. Die Werte sind Orientierungen aus Sportstudien, keine Garantie.</div>` : ''}
+    ${goal.sport ? `<div class="notice" style="margin-top:10px">Dieses Ziel setzt regelmäßiges Krafttraining voraus – ${goal.value === 'muscle' ? 'ohne Trainingsreiz wird der Überschuss großteils als Fett gespeichert' : goal.value === 'recomp' ? 'ohne Trainingsreiz baut der Körper keine Muskeln auf, und im Defizit geht eher Muskulatur verloren' : 'ohne Trainingsreiz geht beim Abnehmen mehr Muskulatur verloren'}. Die Werte sind Orientierungen aus Sportstudien, keine Garantie.</div>` : ''}
     ${floorApplied ? `<div class="notice warn" style="margin-top:10px">Der Wert wurde auf 1.200 kcal angehoben (Sicherheitsuntergrenze der App). Für stärkere Defizite bitte ärztlich begleiten lassen.</div>` : ''}
     <p class="tiny muted" style="margin:10px 0 0">Formeln liefern Durchschnittswerte; dein tatsächlicher Bedarf kann um 10 % und mehr abweichen. Beobachte dein Gewicht über einige Wochen und passe das Ziel unten bei Bedarf an.</p>
   </div>
@@ -278,7 +405,7 @@ async function renderProfile() {
     <div class="chips">
       <button class="btn small" data-action="export">Sicherung exportieren</button>
       <button class="btn small" data-action="import">Sicherung importieren</button>
-      <button class="btn small danger" data-action="wipe">Alle Einträge löschen</button>
+      <button class="btn small danger" data-action="wipe">Alle Mahlzeiten löschen</button>
     </div>
   </div>
 
@@ -292,7 +419,7 @@ async function renderProfile() {
       <p class="muted"> Bestätigte Fotos werden lokal gespeichert und helfen bei ähnlichen Gerichten beim nächsten Mal.</p></details>
     <details><summary>Woher kommen die Tagesziele?</summary>
       <p class="muted">DGE/ÖGE-Referenzwerte: Protein 0,8 g/kg (ab 65: 1,0 g/kg), Fett 30 % der Energie, ges. Fettsäuren max. 10 %, Kohlenhydrate &gt; 50 %, Ballaststoffe mind. 30 g, Salz bis 6 g. Freie Zucker &lt; 10 % der Energie (DAG/DDG/DGE 2018). Energie: Mifflin-St Jeor × PAL.</p>
-      <p class="muted">Muskelaufbau: +10 % Energie (Empfehlung 10–20 % Überschuss, Zunahme ca. 0,25–0,5 % des Körpergewichts pro Woche; Iraki et al. 2019), Protein 1,6 g/kg (Morton et al. 2018; ISSN 2017: 1,4–2,0 g/kg). Muskeln definieren: −15 % Energie (Ziel: 0,5–1 % des Körpergewichts pro Woche abnehmen; Helms et al. 2014), Protein 2,0 g/kg (Näherung für 2,3–3,1 g/kg fettfreie Masse), Fett 25 %. Bei beiden: Kohlenhydrate = Rest. Beides nur mit Krafttraining sinnvoll.</p></details>
+      <p class="muted">Muskelaufbau: +10 % Energie (Empfehlung 10–20 % Überschuss, Zunahme ca. 0,25–0,5 % des Körpergewichts pro Woche; Iraki et al. 2019), Protein 1,6 g/kg (Morton et al. 2018; ISSN 2017: 1,4–2,0 g/kg). Fett ab &amp; Muskeln auf: −10 % Energie (kleines Defizit; laut einer Meta-Analyse bremst ein Defizit den Muskelzuwachs, ab etwa 500 kcal/Tag stark – Murphy &amp; Koehler; die Schwelle ist umstritten), Protein 2,0 g/kg, Fett 25 %. Muskeln definieren: −15 % Energie (Ziel: 0,5–1 % des Körpergewichts pro Woche abnehmen; Helms et al. 2014), Protein 2,0 g/kg (Näherung für 2,3–3,1 g/kg fettfreie Masse), Fett 25 %. Bei allen drei: Kohlenhydrate = Rest, nur mit Krafttraining sinnvoll.</p></details>
   </div>
   <p class="foot">Teller · lokal &amp; offline · keine medizinische Beratung</p>
   `;
@@ -445,7 +572,7 @@ function recogHTML() {
   const simHTML = res.similar.length
     ? `<div class="stack"><div class="small"><b>Sieht aus wie ein früherer Eintrag</b></div>${res.similar
         .map(({ meal, sim }) => `<button class="cand" data-action="use-similar" data-id="${meal.id}">
-          <span class="cand-name">${esc(meal.items.map((i) => shortName(i.name)).join(', '))}</span>
+          <span class="cand-name">${esc(autoTitle(meal.items))}</span>
           <span class="cand-prob">${Math.round(sim * 100)} % ähnlich</span>
           <span class="cand-sub">${esc(dateLabel(meal.date))} · ${meal.items.map((i) => `${i.amount} ${i.unit}`).join(' + ')} · ${fmt(mealTotals(meal).k, 'kcal')} kcal – übernehmen</span></button>`)
         .join('')}</div>`
@@ -483,6 +610,7 @@ function itemHTML(it, idx) {
     <div class="item-head">
       <div class="grow"><div class="item-name">${esc(shortName(it.name))}${it.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${it.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}</div>
         <div class="item-src">${esc(food ? sourceLabel(food) : 'gespeicherte Werte')} · ${esc(it.name)}</div></div>
+      ${food ? `<button class="icon-btn" data-action="fav" data-id="${food.id}" aria-pressed="${state.favs.has(food.id)}" aria-label="${state.favs.has(food.id) ? 'Aus Favoriten entfernen' : 'Als Favorit merken'}" style="font-size:20px">${state.favs.has(food.id) ? '★' : '☆'}</button>` : ''}
       <button class="icon-btn" data-action="item-remove" data-idx="${idx}" aria-label="Entfernen" style="font-size:18px">🗑</button>
     </div>
     <div class="amount">
@@ -496,6 +624,37 @@ function itemHTML(it, idx) {
     </div>
     ${variants.length ? `<select data-action="variant" data-idx="${idx}" aria-label="Variante wählen"><option value="">Variante wählen…</option>${variants.map((v) => `<option value="${v.id}">${esc(v.n)}</option>`).join('')}</select>` : ''}
     ${food?.items ? `<button class="btn small" data-action="split" data-idx="${idx}">In Zutaten aufteilen (anpassen)</button>` : ''}
+  </div>`;
+}
+
+function cookFatHTML() {
+  const oil = getFood('600');
+  const butter = getFood('49');
+  if (!oil || !butter) return '';
+  const d = state.draft;
+  // Rezepte, die Bratfett schon enthalten (sonst doppelt gezählt), und Einträge ausdrücklich ohne Fett
+  const included = [];
+  const withoutFat = [];
+  for (const it of d.items) {
+    if (it.cook) continue;
+    const food = getFood(it.foodId);
+    if (/ohne Zusatz von Fett/.test(it.name)) withoutFat.push(shortName(it.name));
+    if (!food?.items) continue;
+    const factor = (Number(it.amount) || 0) / (food.p || it.portion || 100);
+    const g = food.items
+      .filter((x) => /^Fette und Öle\/(Öle|Fette)/.test(getFood(x.id)?.c || ''))
+      .reduce((a, x) => a + x.g * factor, 0);
+    if (g >= 1) included.push(`${shortName(food.n)} ≈ ${Math.round(g)} g`);
+  }
+  const notes = [
+    included.length ? `<div class="notice warn" style="margin:0">Schon enthalten: ${esc(included.join(', '))} Fett zum Braten. Nur zusätzliches Fett ergänzen.</div>` : '',
+    withoutFat.length ? `<div class="notice" style="margin:0">Ohne Bratfett erfasst: ${esc(withoutFat.join(', '))}. Falls mit Fett zubereitet, hier ergänzen.</div>` : '',
+  ].join('');
+  return `<div class="card fat-quick">
+    <div class="small"><b>Mit Öl oder Butter gekocht?</b><br><span class="tiny muted">Fett in der Pfanne sieht die Kamera nicht – es ist eine der größten Fehlerquellen.</span></div>
+    ${notes}
+    <div class="chips">${Object.entries(COOK_FAT).map(([k, c]) => `<button class="chip" data-action="add-fat" data-kind="${k}">＋ ${c.label}</button>`).join('')}</div>
+    <p class="tiny muted" style="margin:0">Schätzwerte: 1 EL Öl ≈ 12 ml ≈ ${fmt(oil.k * 0.12, 'kcal')} kcal · 1 TL ≈ 4 ml · 1 EL Butter ≈ 15 g ≈ ${fmt(butter.k * 0.15, 'kcal')} kcal. Mehrfach tippen addiert; Menge danach anpassbar.</p>
   </div>`;
 }
 
@@ -522,14 +681,15 @@ function renderSheet() {
       ${d.items.length ? d.items.map(itemHTML).join('') : `<div class="notice">Noch keine Komponenten. ${d.photo ? 'Wähle einen Vorschlag oder suche.' : 'Suche ein Gericht oder Lebensmittel.'}</div>`}
       <button class="btn block" data-action="add-search">＋ Komponente suchen</button>
     </div>
+    ${d.items.length ? cookFatHTML() : ''}
     <div class="card form">
-      <div class="field full"><label for="mTitle">Bezeichnung (optional)</label><input id="mTitle" type="text" value="${esc(d.title || '')}" data-action="meal-title" placeholder="${esc(d.items.map((i) => shortName(i.name)).join(', ') || 'z. B. Mittagsmenü Kantine')}"></div>
+      <div class="field full"><label for="mTitle">Bezeichnung (optional)</label><input id="mTitle" type="text" value="${esc(d.title || '')}" data-action="meal-title" placeholder="${esc(autoTitle(d.items) || 'z. B. Mittagsmenü Kantine')}"></div>
       <div class="field full"><span class="lbl">Mahlzeit</span>${segHTML('slot', SLOTS.map((s) => ({ value: s, label: s === 'Mittagessen' ? 'Mittag' : s === 'Abendessen' ? 'Abend' : s })), d.slot)}</div>
       <div class="field"><label for="mDate">Datum</label><input id="mDate" type="date" value="${d.date}" data-action="meal-date"></div>
       <div class="field"><label for="mTime">Uhrzeit</label><input id="mTime" type="time" value="${new Date(d.ts).toTimeString().slice(0, 5)}" data-action="meal-time"></div>
       ${d.photo ? '' : `<div class="field full"><span class="lbl">Foto</span><div class="photo-actions"><button class="btn small" data-action="draft-photo" data-src="camera">Kamera</button><button class="btn small" data-action="draft-photo" data-src="gallery">Galerie</button></div></div>`}
     </div>
-    ${d.isNew ? '' : '<button class="btn danger block" data-action="meal-delete">Mahlzeit löschen</button>'}
+    ${d.isNew ? '' : '<button class="btn block" data-action="meal-copy">Nochmal eintragen (heute)</button><button class="btn danger block" data-action="meal-delete">Mahlzeit löschen</button>'}
   `;
   body.scrollTop = scrollTop;
   $('#saveBtn').disabled = d.items.length === 0;
@@ -595,27 +755,86 @@ async function openMeal(id) {
 }
 
 // ---------------------------------------------------------------- Suche (Picker)
-function openPicker(cb) {
+async function loadPickerContext() {
+  const today = localDate();
+  const recent = (await mealStore.range(shiftDate(today, -60), today)).sort((a, b) => b.ts.localeCompare(a.ts));
+  const recentFoods = [];
+  const seen = new Set();
+  for (const m of recent) {
+    for (const it of m.items) {
+      const f = getFood(it.foodId);
+      if (!f || it.cook || seen.has(it.foodId)) continue;
+      seen.add(it.foodId);
+      recentFoods.push({ food: f, amount: Number(it.amount) || f.p });
+    }
+  }
+  const repeat = [];
+  const sigs = new Set();
+  for (const m of recent) {
+    if (state.draft && m.id === state.draft.id) continue;
+    const sig = m.items.map((i) => `${i.foodId}:${i.amount}`).sort().join('|');
+    if (!m.items.length || sigs.has(sig)) continue;
+    sigs.add(sig);
+    repeat.push(m);
+    if (repeat.length >= 5) break;
+  }
+  state.pickerCtx = { recentFoods: recentFoods.slice(0, 12), repeat };
+}
+
+async function openPicker(cb) {
   state.pickerCb = cb;
   $('#picker').hidden = false;
   const inp = $('#pickerInput');
   inp.value = '';
+  state.pickerCtx = state.pickerCtx || { recentFoods: [], repeat: [] };
   renderPickerResults('');
   setTimeout(() => inp.focus(), 50);
+  await loadPickerContext();
+  if (!$('#picker').hidden && !inp.value.trim() && !customFormContext) renderPickerResults('');
 }
 function closePicker() {
   $('#picker').hidden = true;
   state.pickerCb = null;
 }
+
+function foodTags(f) {
+  return `${f.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${f.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}`;
+}
+function resRowHTML(f, opt = {}) {
+  const fav = state.favs.has(f.id);
+  return `<div class="res-row">
+    <button class="res" data-action="pick" data-id="${f.id}"${opt.amount ? ` data-amount="${opt.amount}"` : ''}>
+      <span><div class="res-name">${esc(f.n)}${foodTags(f)}</div><div class="res-sub">${esc(opt.sub || (f.c || '').split('/').pop())}</div></span>
+      <span class="res-kcal">${fmt(f.k, 'kcal')} kcal<br><span class="tiny">/100 ${f.u}</span></span></button>
+    <button class="star-btn" data-action="fav" data-id="${f.id}" aria-pressed="${fav}" aria-label="${fav ? 'Aus Favoriten entfernen' : 'Als Favorit merken'}: ${esc(f.n)}">${fav ? '★' : '☆'}</button>
+  </div>`;
+}
+
 function renderPickerResults(q) {
   const box = $('#pickerResults');
-  const res = q.trim() ? searchFoods(q) : [];
-  const recipes = !q.trim() ? allFoods().filter((f) => f.src === 'REZ' || f.src === 'EIGEN').slice(0, 40) : [];
-  const list = q.trim() ? res : recipes;
+  const query = q.trim();
+  if (query) {
+    const res = searchFoods(query);
+    box.innerHTML = `${res.map((f) => resRowHTML(f)).join('')}
+      ${!res.length ? '<div class="notice">Nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“) oder lege ein eigenes Lebensmittel an.</div>' : ''}
+      <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
+    return;
+  }
+  const ctx = state.pickerCtx || { recentFoods: [], repeat: [] };
+  const favFoods = [...state.favs].map((id) => getFood(id)).filter(Boolean);
+  const recipes = allFoods().filter((f) => f.src === 'REZ' || f.src === 'EIGEN').slice(0, 40);
+  const sec = (title) => `<div class="pick-sec">${title}</div>`;
   box.innerHTML = `
-    ${!q.trim() ? '<div class="tiny muted">Beliebte zusammengesetzte Gerichte & eigene Lebensmittel – oder oben suchen:</div>' : ''}
-    ${list.map((f) => `<button class="res" data-action="pick" data-id="${f.id}"><span><div class="res-name">${esc(f.n)}${f.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${f.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}</div><div class="res-sub">${esc((f.c || '').split('/').pop())}</div></span><span class="res-kcal">${fmt(f.k, 'kcal')} kcal<br><span class="tiny">/100 ${f.u}</span></span></button>`).join('')}
-    ${q.trim() && !res.length ? '<div class="notice">Nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“) oder lege ein eigenes Lebensmittel an.</div>' : ''}
+    ${ctx.repeat.length ? sec('Ganze Mahlzeit wiederholen') + ctx.repeat.map((m) => {
+      const t = mealTotals(m);
+      const name = m.title || autoTitle(m.items);
+      return `<button class="res repeat-meal" data-action="repeat-meal" data-id="${m.id}"><span style="min-width:0"><div class="res-name">${esc(name)}</div><div class="res-sub">${esc(dateLabel(m.date))} · ${esc(m.slot)} · ${m.items.length} Komponente${m.items.length === 1 ? '' : 'n'}</div></span><span class="res-kcal">${fmt(t.k, 'kcal')} kcal</span></button>`;
+    }).join('') : ''}
+    ${favFoods.length ? sec('Favoriten') + favFoods.map((f) => resRowHTML(f)).join('') : ''}
+    ${ctx.recentFoods.length ? sec('Zuletzt gegessen') + ctx.recentFoods.map(({ food, amount }) => resRowHTML(food, { amount, sub: `zuletzt ${fmt(amount, food.u)} ${food.u}` })).join('') : ''}
+    ${sec('Zusammengesetzte Gerichte & eigene Lebensmittel')}
+    ${!favFoods.length ? '<div class="tiny muted" style="margin:-2px 2px 4px">Tipp: Mit ☆ merkst du dir Lebensmittel als Favoriten.</div>' : ''}
+    ${recipes.map((f) => resRowHTML(f)).join('')}
     <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
 }
 
@@ -758,6 +977,16 @@ document.addEventListener('click', async (ev) => {
       return toast('Komponenten übernommen – Menge prüfen');
     }
     case 'add-search': return openPicker(addFoodToDraft);
+    case 'add-fat': {
+      const c = COOK_FAT[el.dataset.kind];
+      const f = c && getFood(c.id);
+      if (!f) return;
+      const idx = d.items.findIndex((i) => i.cook && i.foodId === c.id);
+      if (idx >= 0) d.items[idx].amount = Math.round(Number(d.items[idx].amount) + c.add);
+      else d.items.push({ ...itemFromFood(f, c.add), name: c.name, portion: c.portion, cook: true });
+      renderSheet();
+      return toast(`${c.label} ergänzt`, 1500);
+    }
     case 'item-remove': d.items.splice(Number(el.dataset.idx), 1); return renderSheet();
     case 'portion': {
       const it = d.items[Number(el.dataset.idx)];
@@ -795,8 +1024,41 @@ document.addEventListener('click', async (ev) => {
       const f = getFood(el.dataset.id);
       const cb = state.pickerCb;
       closePicker();
-      if (cb && f) cb(f);
+      if (cb && f) cb(f, el.dataset.amount ? Number(el.dataset.amount) : undefined);
       return;
+    }
+    case 'fav': {
+      const id = el.dataset.id;
+      if (state.favs.has(id)) state.favs.delete(id);
+      else state.favs.add(id);
+      saveFavs(state.favs);
+      const fav = state.favs.has(id);
+      document.querySelectorAll(`[data-action="fav"][data-id="${CSS.escape(id)}"]`).forEach((b) => {
+        b.setAttribute('aria-pressed', String(fav));
+        b.textContent = fav ? '★' : '☆';
+      });
+      return toast(fav ? 'Als Favorit gemerkt' : 'Aus Favoriten entfernt', 1500);
+    }
+    case 'repeat-meal': {
+      const m = await mealStore.get(el.dataset.id);
+      closePicker();
+      if (!m || !d) return;
+      d.items.push(...m.items.map((i) => ({ ...i })));
+      if (m.title && !d.title) d.title = m.title;
+      renderSheet();
+      return toast('Mahlzeit übernommen – Mengen prüfen');
+    }
+    case 'meal-copy': {
+      const now = new Date();
+      const copy = newDraft({
+        date: localDate(now), ts: now.toISOString(), slot: d.slot, title: d.title || '',
+        items: d.items.map((i) => ({ ...i })),
+      });
+      state.draft = copy;
+      state.recog = { status: 'idle', progress: 0, text: '', result: null, error: null };
+      renderSheet();
+      $('#sheetBody').scrollTop = 0;
+      return toast('Kopie für heute – prüfen und speichern');
     }
     case 'custom-new-pick': return openCustomForm({ n: $('#pickerInput').value }, 'picker');
     case 'custom-new': return openCustomForm({}, 'profile');
@@ -809,6 +1071,12 @@ document.addEventListener('click', async (ev) => {
       removeCustomFromIndex(id);
       closeCustomForm();
       return render();
+    }
+    case 'body-delete': {
+      if (!confirm('Diese Messung löschen?')) return;
+      await bodyStore.delete(el.dataset.date);
+      await render();
+      return toast('Messung gelöscht');
     }
     case 'model-load': return loadModelFromProfile();
     case 'export': {
@@ -832,9 +1100,9 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-function addFoodToDraft(food) {
+function addFoodToDraft(food, amount) {
   if (!state.draft) return;
-  state.draft.items.push(itemFromFood(food));
+  state.draft.items.push(itemFromFood(food, amount));
   renderSheet();
   if (!$('#sheet').hidden) {
     const body = $('#sheetBody');
@@ -897,6 +1165,12 @@ document.addEventListener('change', async (ev) => {
     }
     return startFromFile(file);
   }
+  if (el.dataset.action === 'body-date' && el.value) {
+    const e = await bodyStore.get(el.value);
+    $('#bWeight').value = e?.weight ?? '';
+    $('#bWaist').value = e?.waist ?? '';
+    return;
+  }
   if (el.id === 'fileImport') {
     const file = el.files?.[0];
     el.value = '';
@@ -905,6 +1179,7 @@ document.addEventListener('change', async (ev) => {
       const n = await importAll(JSON.parse(await file.text()));
       state.profile = loadProfile() || state.profile;
       state.hasProfile = !!loadProfile();
+      state.favs = loadFavs();
       await loadFoods();
       render();
       toast(`${n} Mahlzeiten importiert`);
@@ -956,6 +1231,10 @@ document.addEventListener('submit', (ev) => {
     ev.preventDefault();
     submitCustomForm(ev.target);
   }
+  if (ev.target.id === 'bodyForm') {
+    ev.preventDefault();
+    saveBodyForm(ev.target);
+  }
 });
 
 document.addEventListener('keydown', (ev) => {
@@ -973,6 +1252,19 @@ function persistProfile() {
 async function init() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW nicht registriert', e));
+    // Nach einem App-Update übernimmt der neue Service Worker -> einmal neu laden, damit alle Dateien
+    // aus derselben Version stammen. Nicht mitten in einer Eingabe.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      if (state.draft || !$('#picker').hidden) {
+        toast('Neue App-Version geladen – sie ist beim nächsten Öffnen aktiv.', 4000);
+        return;
+      }
+      reloading = true;
+      location.reload();
+    });
   }
   try {
     await loadFoods();

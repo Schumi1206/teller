@@ -1,7 +1,7 @@
 // Service Worker: App offline verfügbar machen.
 // App-Shell wird beim Installieren gecacht; alles Weitere (ONNX-Laufzeit,
 // Erkennungs-Daten) beim ersten Abruf. Das Modell selbst cacht recognizer.js.
-const VERSION = 'teller-v4';
+const VERSION = 'teller-v5';
 const SHELL = [
   './',
   'index.html',
@@ -11,6 +11,8 @@ const SHELL = [
   'js/store.js',
   'js/foods.js',
   'js/recognizer.js',
+  'js/body.js',
+  'js/chart.js',
   'data/foods.json',
   'manifest.webmanifest',
   'icons/icon.svg',
@@ -19,7 +21,14 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' umgeht den HTTP-Cache (GitHub Pages: max-age 10 min), damit nach einem Update
+  // garantiert alle Dateien aus derselben Version stammen (sonst z. B. neue app.js + alte store.js).
+  event.waitUntil(
+    caches
+      .open(VERSION)
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -56,7 +65,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(VERSION).then(async (cache) => {
       const hit = await cache.match(req, { ignoreSearch: true });
-      const net = fetch(req)
+      const net = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) cache.put(req, res.clone());
           return res;
