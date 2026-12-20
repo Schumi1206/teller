@@ -1,0 +1,73 @@
+// Service Worker: App offline verfügbar machen.
+// App-Shell wird beim Installieren gecacht; alles Weitere (ONNX-Laufzeit,
+// Erkennungs-Daten) beim ersten Abruf. Das Modell selbst cacht recognizer.js.
+const VERSION = 'teller-v3';
+const SHELL = [
+  './',
+  'index.html',
+  'css/app.css',
+  'js/app.js',
+  'js/nutrition.js',
+  'js/store.js',
+  'js/foods.js',
+  'js/recognizer.js',
+  'data/foods.json',
+  'manifest.webmanifest',
+  'icons/icon.svg',
+  'icons/icon-192.png',
+  'icons/icon-512.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('teller-v') && k !== VERSION).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return; // z. B. Modell-Download von Hugging Face: recognizer.js cacht selbst
+  if (url.pathname.endsWith('.onnx')) return; // Modell: eigener Cache in recognizer.js
+
+  // Navigation: Netz zuerst (für Updates), offline -> gecachte Shell
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put('index.html', copy));
+          return res;
+        })
+        .catch(() => caches.match('index.html'))
+    );
+    return;
+  }
+
+  // Sonst: Cache zuerst, im Hintergrund aktualisieren (stale-while-revalidate)
+  event.respondWith(
+    caches.open(VERSION).then(async (cache) => {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      const net = fetch(req)
+        .then((res) => {
+          if (res.ok) cache.put(req, res.clone());
+          return res;
+        })
+        .catch(() => null);
+      if (hit) {
+        event.waitUntil(net);
+        return hit;
+      }
+      const res = await net;
+      return res || new Response('Offline und nicht im Cache', { status: 503, statusText: 'Offline' });
+    })
+  );
+});

@@ -1,0 +1,5 @@
+tools/node_modules/
+tools/.cache/
+tools/source/
+tools/clip-prompts.json
+models/*.onnx

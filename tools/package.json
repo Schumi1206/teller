@@ -1,0 +1,16 @@
+{
+  "name": "teller-tools",
+  "private": true,
+  "type": "module",
+  "description": "Build-Werkzeuge für Teller (nur am PC nötig, nicht für die App selbst)",
+  "scripts": {
+    "foods": "python3 build_foods.py source/SwissfoodDB && python3 build_clip_labels.py",
+    "embeddings": "node build_embeddings.mjs",
+    "model": "sh fetch_model.sh",
+    "vendor": "mkdir -p ../js/vendor/ort && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm ../js/vendor/ort/"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "onnxruntime-web": "1.31.1"
+  }
+}
