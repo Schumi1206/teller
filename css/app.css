@@ -123,8 +123,14 @@ main { max-width: 640px; margin: 0 auto; padding: 4px 16px 24px; }
 }
 .meter.state-good .meter-fill { background: var(--good); }
 .meter.state-warn .meter-fill { background: var(--warn); }
-.meter.state-over .meter-fill { background: var(--critical); }
-.meter.kind-target.state-over .meter-fill { background: var(--serious); }
+.meter.state-over .meter-fill { border-radius: 999px 0 0 999px; }
+.meter-excess {
+  position: absolute; top: 0; bottom: 0;
+  border-radius: 0 999px 999px 0; background: var(--critical);
+  box-shadow: inset 2px 0 0 var(--surface, #fff); /* 2px Trennfuge zum Grundbalken */
+  transition: width .35s ease;
+}
+.meter.kind-target .meter-excess { background: var(--serious); }
 .meter-status { grid-column: 1 / -1; font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; min-height: 16px; }
 .badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .state-good .badge { background: var(--good); color: #fff; }
@@ -286,6 +292,7 @@ a { color: var(--accent); }
 
 @media (forced-colors: active) {
   .meter-fill, .cand-bar i { background: CanvasText; }
+  .meter-excess { background: repeating-linear-gradient(45deg, CanvasText 0 2px, Canvas 2px 4px); border: 1px solid CanvasText; }
   .meter-track { border: 1px solid CanvasText; }
 }
 @media (prefers-reduced-motion: reduce) {

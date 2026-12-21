@@ -120,11 +120,23 @@ function photoURL(meal) {
 }
 
 // ---------------------------------------------------------------- Balken
-function meterHTML(n, value, target, unknown, opts = {}) {
-  const st = meterState(n.kind, value, target);
+// Balkenspur: bis zum Ziel/Grenze normal gefüllt; ist der Wert "über" (Grenze überschritten
+// bzw. Ziel deutlich überschritten), wird der Anteil jenseits der Markierung als eigenes
+// rotes (bzw. orangefarbenes) Segment gezeichnet. Die Skala wächst mit, damit alles sichtbar bleibt.
+function trackHTML(st, tag = 'div') {
   const scaleMax = Math.max(1, st.ratio);
   const fillPct = Math.min(100, (st.ratio / scaleMax) * 100);
   const targetPct = (1 / scaleMax) * 100;
+  const split = st.state === 'over';
+  const base = split ? targetPct : fillPct;
+  let h = `<${tag} class="meter-fill" style="width:${base.toFixed(1)}%"></${tag}>`;
+  if (split) h += `<${tag} class="meter-excess" style="left:${targetPct.toFixed(1)}%;width:${(fillPct - targetPct).toFixed(1)}%" title="Anteil über dem Wert"></${tag}>`;
+  if (st.ratio > 1) h += `<${tag} class="meter-target" style="left:calc(${targetPct.toFixed(1)}% - 1px)" title="Ziel/Grenze"></${tag}>`;
+  return `<${tag} class="meter-track"${tag === 'span' ? ' style="display:block"' : ''}>${h}</${tag}>`;
+}
+
+function meterHTML(n, value, target, unknown, opts = {}) {
+  const st = meterState(n.kind, value, target);
   const kindWord = n.kind === 'max' ? 'max.' : n.kind === 'min' ? 'mind.' : 'Ziel';
   let rest = '';
   if (n.kind === 'max') rest = value <= target ? `noch ${fmt(target - value, n.unit)} ${n.unit} bis zur Grenze` : `${fmt(value - target, n.unit)} ${n.unit} über der Grenze`;
@@ -138,7 +150,7 @@ function meterHTML(n, value, target, unknown, opts = {}) {
       <button class="info-btn" data-action="note" data-key="${n.key}" aria-expanded="${open}" aria-label="Erklärung zu ${esc(n.label)}">ⓘ</button>
     </div>
     <div class="meter-val"><b>${fmt(value, n.unit)}</b> / ${kindWord} ${fmt(target, n.unit)} ${esc(n.unit)}</div>`}
-    <div class="meter-track"><div class="meter-fill" style="width:${fillPct.toFixed(1)}%"></div>${st.ratio > 1 ? `<div class="meter-target" style="left:calc(${targetPct.toFixed(1)}% - 1px)" title="Zielwert"></div>` : ''}</div>
+    ${trackHTML(st)}
     <div class="meter-status">${st.icon ? `<span class="badge" aria-hidden="true">${st.icon}</span>` : ''}<span>${esc(st.icon ? st.label + ' · ' : '')}${esc(rest)}</span>
       ${unknown ? `<span class="unknown-hint">· Werte teils unbekannt</span>` : ''}</div>
     ${open && !opts.compact ? `<div class="meter-note">${esc(targetNotes(state.profile)[n.key])}</div>` : ''}
@@ -294,10 +306,9 @@ async function renderHistory() {
       nDays++;
     }
     const st = meterState('target', tot.k, t.k);
-    const scaleMax = Math.max(1, st.ratio);
     rows.push(`<button class="day-row" data-action="goto-day" data-date="${d}" aria-label="${esc(dateLabel(d))}: ${fmt(tot.k, 'kcal')} kcal">
       <span class="small"><b>${esc(dateLabel(d))}</b><br><span class="muted tiny">${ms.length} Mahlz.</span></span>
-      <span class="meter kind-target state-${ms.length ? st.state : 'progress'}" style="display:block"><span class="meter-track" style="display:block"><span class="meter-fill" style="width:${Math.min(100, (st.ratio / scaleMax) * 100).toFixed(1)}%"></span>${st.ratio > 1 ? `<span class="meter-target" style="left:calc(${(100 / scaleMax).toFixed(1)}% - 1px)"></span>` : ''}</span></span>
+      <span class="meter kind-target state-${ms.length ? st.state : 'progress'}" style="display:block">${trackHTML(ms.length ? st : { ...st, state: 'progress' }, 'span')}</span>
       <span class="day-kcal">${ms.length ? `${fmt(tot.k, 'kcal')} kcal` : '–'}</span>
     </button>`);
   }
