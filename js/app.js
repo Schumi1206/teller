@@ -411,7 +411,7 @@ async function renderProfile() {
     <div class="field full"><span class="lbl">Dienst</span>
       ${segHTML('aiprov', [{ value: 'gemini', label: 'Google Gemini – kostenlos' }, { value: 'claude', label: 'Claude – kostenpflichtig' }], ai.provider)}</div>
     <div class="field full" style="margin-top:10px"><label for="aiKey">API-Schlüssel (${isGemini ? 'Google AI Studio' : 'Anthropic'})</label>
-      <div class="row"><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${aiKey ? `gespeichert (endet auf …${esc(aiKey.slice(-4))})` : isGemini ? 'AIza…' : 'sk-ant-…'}"><button class="btn small" data-action="ai-key-save">Speichern</button></div>
+      <div class="row"><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${aiKey ? `gespeichert (endet auf …${esc(aiKey.slice(-4))})` : isGemini ? 'Schlüssel aus Google AI Studio' : 'sk-ant-…'}"><button class="btn small" data-action="ai-key-save">Speichern</button></div>
       ${aiKey ? '<div class="chips" style="margin-top:6px"><button class="btn small" data-action="ai-key-test">Schlüssel testen</button><button class="btn small danger" data-action="ai-key-delete">Schlüssel entfernen</button></div>' : ''}</div>
     ${isGemini ? `
     <div class="field full" style="margin-top:10px"><label for="aiModel">Modell</label>

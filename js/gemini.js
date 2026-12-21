@@ -15,8 +15,9 @@ import * as off from './off.js';
 import { imageForAI, PER100 } from './online.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
-const TIMEOUT = 90000;
-const MAX_ATTEMPTS = 3; // höchstens so viele Modelle ausprobieren (Kontingent je Modell getrennt)
+const TIMEOUT = 60000; // pro Modell; überlastete Modelle hängen sonst minutenlang
+const MAX_ATTEMPTS = 5; // höchstens so viele Modelle ausprobieren (Kontingent je Modell getrennt)
+const TEST_TIMEOUT = 25000;
 
 export class GeminiError extends Error {
   constructor(kind, message = '', { status = 0, retry = '' } = {}) {
@@ -125,23 +126,24 @@ export async function listModels(key, signal) {
   return rankModels(all);
 }
 
-function orderModels({ model, models, preferred }) {
+function orderModels({ model, models, preferred, available = [] }) {
   const ids = [];
   if (model && model !== 'auto') ids.push(model);
   if (preferred) ids.push(preferred);
+  ids.push(...available); // beim Schlüsseltest erreichbar
   ids.push(...(models || []).map((m) => m.id));
   return [...new Set(ids)];
 }
 
-const RETRYABLE = new Set(['notfound', 'quota', 'quota_day', 'quota_zero', 'overloaded']);
+const RETRYABLE = new Set(['notfound', 'quota', 'quota_day', 'quota_zero', 'overloaded', 'timeout']);
 
 /** Probiert die Modelle der Reihe nach, bis eines antwortet (Kontingent je Modell getrennt). */
-async function generate(body, { key, order, signal, onTry }) {
+async function generate(body, { key, order, signal, onTry, timeout = TIMEOUT }) {
   const errors = [];
   for (const id of order.slice(0, MAX_ATTEMPTS)) {
     onTry?.(id);
     try {
-      const res = await call(`models/${encodeURIComponent(id)}:generateContent`, { key, body, signal });
+      const res = await call(`models/${encodeURIComponent(id)}:generateContent`, { key, body, signal, timeout });
       return { res, id };
     } catch (e) {
       if (!(e instanceof GeminiError) || !RETRYABLE.has(e.kind)) throw e;
@@ -150,9 +152,13 @@ async function generate(body, { key, order, signal, onTry }) {
   }
   if (!errors.length) throw new GeminiError('notfound', 'Kein passendes Gemini-Modell gefunden.');
   // Aussagekräftigsten Fehler melden
-  if (errors.every((e) => e.kind === 'quota_zero')) throw new GeminiError('nofree', errors[0].message, { status: 429 });
-  const pick = errors.find((e) => e.kind === 'quota_day') || errors.find((e) => e.kind === 'quota') || errors[errors.length - 1];
-  throw pick;
+  throw summarize(errors);
+}
+
+function summarize(errors) {
+  if (errors.every((e) => e.kind === 'quota_zero')) return new GeminiError('nofree', errors[0].message, { status: 429 });
+  if (errors.every((e) => e.kind === 'overloaded' || e.kind === 'timeout' || e.kind === 'notfound')) return new GeminiError('overloaded', errors[0].message);
+  return errors.find((e) => e.kind === 'quota_day') || errors.find((e) => e.kind === 'quota') || errors[errors.length - 1];
 }
 
 /**
@@ -162,8 +168,19 @@ async function generate(body, { key, order, signal, onTry }) {
 export async function testKey(key, { model = 'auto' } = {}) {
   const models = await listModels(key);
   if (!models.length) throw new GeminiError('notfound', 'Kein passendes Gemini-Modell für diesen Schlüssel gefunden.');
-  const { id } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit: OK' }] }] }, { key, order: orderModels({ model, models }) });
-  return { models, working: id, label: (models.find((m) => m.id === id) || { label: id }).label };
+  // Alle Kandidaten gleichzeitig prüfen (je 1 Mini-Anfrage aus dem jeweiligen Modell-Kontingent):
+  // überlastete Modelle hängen sonst nacheinander jeweils bis zur Zeitgrenze.
+  const order = orderModels({ model, models }).slice(0, 8);
+  const body = { contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit: OK' }] }] };
+  const results = await Promise.allSettled(order.map((id) => call(`models/${encodeURIComponent(id)}:generateContent`, { key, body, timeout: TEST_TIMEOUT })));
+  const ok = order.filter((id, i) => results[i].status === 'fulfilled');
+  if (!ok.length) {
+    const errs = results.map((r) => r.reason);
+    const hard = errs.find((e) => !(e instanceof GeminiError) || !RETRYABLE.has(e.kind));
+    throw hard || summarize(errs);
+  }
+  const working = model !== 'auto' && ok.includes(model) ? model : ok[0];
+  return { models, working, available: ok, label: (models.find((m) => m.id === working) || { label: working }).label };
 }
 
 // ---------------------------------------------------------------- Anweisung & Schema
@@ -253,7 +270,7 @@ function parseJSON(text) {
  * @param opts { key, model ('auto' oder ID), models (Liste), preferred (zuletzt funktionierendes Modell), hint, signal, onStatus, onModels, onWorking }
  * @returns { dish, notFood, notes, items:[roh, Format wie bei Claude], products: Map, model, modelLabel, ms, costUSD:null, free:true, tokens }
  */
-export async function analyzePhoto(src, { key, model = 'auto', models = [], preferred = '', hint = '', signal, onStatus, onModels, onWorking } = {}) {
+export async function analyzePhoto(src, { key, model = 'auto', models = [], preferred = '', available = [], hint = '', signal, onStatus, onModels, onWorking } = {}) {
   const t0 = performance.now();
   if (!key) throw new GeminiError('key', 'Kein API-Schlüssel hinterlegt (Profil → Bilderkennung).');
   onStatus?.('Foto wird vorbereitet…');
@@ -272,7 +289,7 @@ export async function analyzePhoto(src, { key, model = 'auto', models = [], pref
   };
   const { res, id } = await generate(body, {
     key,
-    order: orderModels({ model, models: list, preferred }),
+    order: orderModels({ model, models: list, preferred, available }),
     signal,
     onTry: (m) => onStatus?.(`${labelOf(m)} analysiert das Foto…`),
   });
@@ -350,7 +367,7 @@ export function explainError(e) {
     case 'quota_day': return 'Das kostenlose Tageskontingent ist aufgebraucht. Ab morgen geht es wieder – bis dahin Offline-Erkennung oder Suche verwenden.';
     case 'quota': return `Zu viele Anfragen in kurzer Zeit (Gratis-Kontingent). Bitte in ${waitText(e.retry)} nochmal versuchen.`;
     case 'notfound': return 'Kein passendes Gemini-Modell gefunden – im Profil „Automatisch“ wählen und den Schlüssel testen.';
-    case 'overloaded': return 'Google Gemini ist gerade überlastet oder gestört. Bitte gleich nochmal versuchen.';
+    case 'overloaded': return 'Die Gemini-Modelle sind gerade überlastet (Google meldet hohe Nachfrage) oder antworten nicht. Bitte in ein paar Minuten nochmal versuchen – oder Offline-Erkennung bzw. Suche verwenden.';
     case 'network': return 'Keine Verbindung zu Google (offline?).';
     case 'timeout': return 'Zeitüberschreitung – die Verbindung ist zu langsam.';
     case 'blocked': return 'Gemini hat die Analyse dieses Fotos abgelehnt.';

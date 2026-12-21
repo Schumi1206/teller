@@ -121,8 +121,8 @@ export async function testKey() {
   if (s.provider === 'gemini') {
     const g = await import(GEMINI_URL);
     const r = await g.testKey(s.gkey, { model: s.gmodel });
-    saveSettings({ ...loadSettings(), gmodels: r.models, gworking: r.working });
-    return { label: r.label };
+    saveSettings({ ...loadSettings(), gmodels: r.models, gworking: r.working, gavailable: r.available });
+    return { label: r.label, available: r.available.length };
   }
   const c = await client(s.key);
   const m = await c.models.retrieve(s.model);
@@ -332,6 +332,7 @@ export async function analyzePhoto(src, opts = {}) {
       model: s.gmodel,
       models: s.gmodels || [],
       preferred: s.gworking,
+      available: s.gavailable || [],
       onModels: (list) => saveSettings({ ...loadSettings(), gmodels: list }),
       onWorking: (id) => saveSettings({ ...loadSettings(), gworking: id }),
     });
