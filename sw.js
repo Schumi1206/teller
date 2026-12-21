@@ -1,7 +1,7 @@
 // Service Worker: App offline verfügbar machen.
 // App-Shell wird beim Installieren gecacht; alles Weitere (ONNX-Laufzeit,
 // Erkennungs-Daten) beim ersten Abruf. Das Modell selbst cacht recognizer.js.
-const VERSION = 'teller-v5';
+const VERSION = 'teller-v6';
 const SHELL = [
   './',
   'index.html',
@@ -13,6 +13,9 @@ const SHELL = [
   'js/recognizer.js',
   'js/body.js',
   'js/chart.js',
+  'js/online.js',
+  'js/off.js',
+  'js/vendor/anthropic-sdk.mjs',
   'data/foods.json',
   'manifest.webmanifest',
   'icons/icon.svg',
@@ -44,7 +47,8 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin) return; // z. B. Modell-Download von Hugging Face: recognizer.js cacht selbst
+  // Fremde Server (Hugging Face, Anthropic-API, Open Food Facts) nie über den Cache: immer direkt ins Netz
+  if (url.origin !== location.origin) return;
   if (url.pathname.endsWith('.onnx')) return; // Modell: eigener Cache in recognizer.js
 
   // Navigation: Netz zuerst (für Updates), offline -> gecachte Shell

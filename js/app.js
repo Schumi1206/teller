@@ -14,6 +14,8 @@ import {
   addCustomToIndex, removeCustomFromIndex, allFoods,
 } from './foods.js';
 import * as recognizer from './recognizer.js';
+import * as online from './online.js';
+import * as off from './off.js';
 
 // ---------------------------------------------------------------- Zustand
 const state = {
@@ -24,6 +26,8 @@ const state = {
   openNotes: new Set(),
   draft: null,
   recog: { status: 'idle', progress: 0, text: '', result: null, error: null },
+  ai: { status: 'idle' }, // Online-Analyse (Claude)
+  off: { status: 'idle', q: '', results: [] }, // Online-Produktsuche (Open Food Facts)
   pickerCb: null,
   photoURLs: new Map(),
   favs: loadFavs(),
@@ -97,6 +101,11 @@ function signed(v, digits = 1, fixed = true) {
   return r > 0 ? `+${abs}` : r < 0 ? `${MINUS}${abs}` : abs;
 }
 const dec1 = (v) => Number(v).toLocaleString('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+function fmtUSD(v) {
+  if (v === null || v === undefined) return '–';
+  if (v > 0 && v < 0.01) return '< 0,01 $';
+  return `${Number(v).toLocaleString('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}
 /** Bereich "langsam bis schnell": bei Abnahme-Zielen z. B. "−0,5 bis −1 kg". */
 function rangeText(lo, hi, unit) {
   const [a, b] = hi <= 0 ? [hi, lo] : [lo, hi];
@@ -343,7 +352,9 @@ async function renderProfile() {
   const pal = PAL_LEVELS.find((x) => x.value === p.pal) || PAL_LEVELS[1];
   const goal = goalOf(p);
   const cached = await recognizer.modelCached();
-  const customs = allFoods().filter((f) => f.src === 'EIGEN');
+  const customs = allFoods().filter((f) => f.src === 'EIGEN' || f.src === 'OFF');
+  const ai = online.loadSettings();
+  const aiMode = ai.key ? ai.mode : 'offline';
   const meta = foodsMeta();
 
   view.innerHTML = `
@@ -385,18 +396,44 @@ async function renderProfile() {
     <p class="tiny muted" style="margin:8px 0 0">Aktiv: ${fmt(t.k, 'kcal')} kcal · Protein ${fmt(t.pr, 'g')} g · Fett ${fmt(t.f, 'g')} g · KH ${fmt(t.ch, 'g')} g</p>
   </div>
 
-  <div class="card">
-    <h3>Bilderkennung (offline)</h3>
-    <p class="small muted" style="margin:0 0 10px">${esc(recognizer.MODEL_INFO.name)}. Läuft komplett auf deinem Gerät; Fotos werden nirgends hochgeladen. Einmaliger Download von ca. 100 MB (Modell 84 MB + Laufzeit 15 MB), danach offline nutzbar.</p>
+  <div class="card" id="aiCard">
+    <h3>Bilderkennung</h3>
+    <div class="field full"><span class="lbl">Fotos auswerten</span>
+      ${segHTML('aimode', [{ value: 'online', label: 'Online (Claude)' }, { value: 'offline', label: 'Offline (Gerät)' }], aiMode)}</div>
+    <p class="small muted" style="margin:10px 0">${aiMode === 'online'
+      ? `Aktiv: <b>Online</b>. ${esc(online.modelInfo(ai.model).label)} erkennt die Komponenten, schätzt die Mengen und nimmt die Nährwerte aus der Schweizer Nährwertdatenbank bzw. bei Markenprodukten aus Open Food Facts. Ohne Internet nutzt die App automatisch die Offline-Erkennung.`
+      : `Aktiv: <b>Offline</b>. Die Erkennung läuft auf dem Gerät (ungenauer, nur Vorschläge, keine Mengen). Für die genauere Online-Analyse unten einen API-Schlüssel speichern.`}</p>
+
+    <h4 class="sub-h">Online-Analyse mit Claude</h4>
+    <div class="field full"><label for="aiKey">API-Schlüssel (Anthropic)</label>
+      <div class="row"><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ai.key ? `gespeichert (endet auf …${esc(ai.key.slice(-4))})` : 'sk-ant-…'}"><button class="btn small" data-action="ai-key-save">Speichern</button></div>
+      ${ai.key ? '<div class="chips" style="margin-top:6px"><button class="btn small" data-action="ai-key-test">Schlüssel testen</button><button class="btn small danger" data-action="ai-key-delete">Schlüssel entfernen</button></div>' : ''}</div>
+    <div class="field full" style="margin-top:10px"><label for="aiModel">Modell</label>
+      <select id="aiModel" data-action="ai-model">${online.MODELS.map((m) => `<option value="${m.id}" ${m.id === ai.model ? 'selected' : ''}>${esc(m.label)} – ${esc(m.hint)}</option>`).join('')}</select>
+      <span class="tiny muted">Kosten pro Foto sind grobe Schätzungen (abhängig von Foto und Anzahl der Komponenten). Nach jeder Analyse zeigt die App den berechneten Betrag.</span></div>
+    <p class="small" style="margin:10px 0 6px">Verbrauch diesen Monat laut App: <b>≈ ${fmtUSD(online.spentThisMonth())}</b> <span class="tiny muted">(maßgeblich ist die Abrechnung in der Claude Console)</span></p>
+    <details><summary class="small">So bekommst du einen API-Schlüssel</summary>
+      <ol class="small muted" style="padding-left:20px;margin:6px 0">
+        <li>Auf <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a> ein Konto anlegen. Das ist ein eigenes Konto, unabhängig von einem Claude-Abo.</li>
+        <li>Unter <b>Billing</b> Guthaben kaufen (mindestens 5 US-$; es gibt keine Gratis-Stufe). Max-, Ultra- und Team-Abos enthalten monatliches API-Guthaben, das man dort verknüpfen kann.</li>
+        <li>Unter <b>Spend limits</b> ein Monatslimit setzen, z. B. 5 $. Mehr kann dann nicht verbraucht werden.</li>
+        <li>Unter <b>API keys</b> einen eigenen Schlüssel „Teller“ erstellen, kopieren und oben einfügen.</li>
+      </ol></details>
+    <details><summary class="small">Datenschutz &amp; Sicherheit</summary>
+      <p class="small muted">Bei der Online-Analyse gehen das Foto (verkleinert auf höchstens 1280 Pixel) und dein optionaler Hinweis direkt an die Anthropic-API; Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Gewicht und Tagebuch werden nicht übertragen.</p>
+      <p class="small muted">Der Schlüssel liegt nur im Speicher dieses Browsers und ist nicht Teil der Datensicherung. Wer dein entsperrtes Gerät benutzt, könnte ihn auslesen – deshalb einen eigenen Schlüssel mit Ausgabenlimit verwenden, den du in der Console jederzeit löschen kannst.</p></details>
+
+    <h4 class="sub-h">Offline-Erkennung (Ersatz ohne Internet)</h4>
+    <p class="small muted" style="margin:0 0 10px">${esc(recognizer.MODEL_INFO.name)}. Läuft komplett auf deinem Gerät. Einmaliger Download von ca. 100 MB (Modell 84 MB + Laufzeit 15 MB).</p>
     <div class="row between"><span class="small">Status: <b id="modelStatus">${recognizer.isReady() ? 'geladen ✓' : cached ? 'heruntergeladen ✓' : 'noch nicht geladen'}</b></span>
       <button class="btn small" data-action="model-load" ${recognizer.isReady() ? 'disabled' : ''}>${cached ? 'Initialisieren' : 'Jetzt laden'}</button></div>
     <div class="progress" id="modelProgress" hidden style="margin-top:10px"><i></i></div>
   </div>
 
   <div class="card">
-    <div class="row between"><h3 style="margin:0">Eigene Lebensmittel</h3><button class="btn small" data-action="custom-new">＋ Neu</button></div>
-    <p class="tiny muted" style="margin:6px 0 8px">Z. B. Produkte mit Nährwerttabelle auf der Verpackung.</p>
-    ${customs.length ? customs.map((f) => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--hair)"><span class="small">${esc(f.n)} <span class="muted">· ${fmt(f.k, 'kcal')} kcal/100 ${f.u}</span></span><span><button class="btn small" data-action="custom-edit" data-id="${f.id}">Bearbeiten</button></span></div>`).join('') : '<p class="small muted" style="margin:0">Noch keine.</p>'}
+    <div class="row between"><h3 style="margin:0">Eigene Lebensmittel &amp; Produkte</h3><button class="btn small" data-action="custom-new">＋ Neu</button></div>
+    <p class="tiny muted" style="margin:6px 0 8px">Selbst angelegt (z. B. von der Nährwerttabelle der Verpackung) oder online in Open Food Facts gefunden.</p>
+    ${customs.length ? customs.map((f) => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--hair)"><span class="small">${esc(f.n)}${f.src === 'OFF' ? '<span class="tag">PRODUKT</span>' : ''} <span class="muted">· ${fmt(f.k, 'kcal')} kcal/100 ${f.u}</span></span><span><button class="btn small" data-action="custom-edit" data-id="${f.id}">Bearbeiten</button></span></div>`).join('') : '<p class="small muted" style="margin:0">Noch keine.</p>'}
   </div>
 
   <div class="card">
@@ -412,9 +449,11 @@ async function renderProfile() {
   <div class="card small">
     <h3>Über die Werte</h3>
     <details><summary>Woher kommen die Nährwerte?</summary>
-      <p class="muted">${esc(meta?.source || '')}. ${meta?.count || ''} Einträge pro 100 g bzw. 100 ml. Einträge mit „Rezept“ sind von dieser App aus Datenbank-Zutaten zusammengesetzt (Schätzung, ohne Garverluste und ohne zugesetztes Salz). Standardportionen sind Schätzwerte.</p></details>
+      <p class="muted">${esc(meta?.source || '')}. ${meta?.count || ''} Einträge pro 100 g bzw. 100 ml. Einträge mit „Rezept“ sind von dieser App aus Datenbank-Zutaten zusammengesetzt (Schätzung, ohne Garverluste und ohne zugesetztes Salz). Standardportionen sind Schätzwerte.</p>
+      <p class="muted">Markenprodukte: Packungsangaben aus Open Food Facts (Open Database License), von Freiwilligen erfasst und nicht amtlich geprüft. Komponenten mit „KI-Schätzung“: Werte von Claude geschätzt, weil kein passender Eintrag gefunden wurde.</p></details>
     <details><summary>Wie genau ist die Foto-Erkennung?</summary>
-      <p class="muted">Das Modell erkennt, <em>was</em> wahrscheinlich auf dem Teller liegt – nicht wie viel und nicht, wie viel Öl, Butter oder Sahne verwendet wurde. Diese beiden Punkte machen in der Praxis den größten Fehler aus. Prüfe deshalb immer den Vorschlag und passe die Menge an.</p>
+      <p class="muted"><b>Online (Claude):</b> erkennt auch gemischte Teller, Beilagen, Getränke und Verpackungen und schätzt die Menge anhand von Teller, Besteck und Packungsgröße. Die Mengen bleiben Schätzungen – Fett in der Pfanne, Soßen und verdeckte Zutaten sieht auch Claude nicht sicher. Eine eigene Genauigkeitsmessung gibt es dafür (noch) nicht.</p>
+      <p class="muted"><b>Offline:</b> Das Modell erkennt, <em>was</em> wahrscheinlich auf dem Teller liegt – nicht wie viel und nicht, wie viel Öl, Butter oder Sahne verwendet wurde. Diese beiden Punkte machen in der Praxis den größten Fehler aus. Prüfe deshalb immer den Vorschlag und passe die Menge an.</p>
       <p class="muted">Eigener Test mit 960 Fotos aus dem Food-101-Datensatz (24 Gerichtsarten mit Gegenstück in der Datenbank): Der erste Vorschlag war in 55 % der Fälle passend, unter den ersten fünf in 82 %. Gut: Pizza, Burger, Pfannkuchen, Risotto, Steak. Schwach: Hummus, Krapfen, Chicken Wings. Für typisch österreichische Gerichte gibt es keine Messung.</p>
       <p class="muted"> Bestätigte Fotos werden lokal gespeichert und helfen bei ähnlichen Gerichten beim nächsten Mal.</p></details>
     <details><summary>Woher kommen die Tagesziele?</summary>
@@ -506,7 +545,78 @@ async function startFromFile(file) {
   runRecognition(bitmap);
 }
 
-async function runRecognition(bitmap) {
+function runRecognition(bitmap) {
+  if (online.useOnline()) return runOnline(bitmap);
+  return runOffline(bitmap);
+}
+
+// ---------- Online (Claude + Open Food Facts)
+async function runOnline(src, hint = '') {
+  const draft = state.draft;
+  if (!draft) return;
+  state.ai.abort?.abort();
+  const ctrl = new AbortController();
+  state.ai = { status: 'running', text: 'Startet…', src, hint, abort: ctrl };
+  state.recog = { status: 'idle' };
+  renderSheet();
+  try {
+    const r = await online.analyzePhoto(src, {
+      hint,
+      signal: ctrl.signal,
+      onStatus: (t) => {
+        if (state.ai.abort !== ctrl) return;
+        state.ai.text = t;
+        const el = $('#aiText');
+        if (el) el.textContent = t;
+      },
+    });
+    if (state.draft !== draft || state.ai.abort !== ctrl) return;
+    const items = await resolveAIItems(r);
+    // Frühere KI-Komponenten ersetzen, selbst ergänzte (Suche, Kochfett) behalten
+    draft.items = [...items, ...draft.items.filter((i) => !i.ai)];
+    if (r.dish && (!draft.title || draft.titleFromAI)) {
+      draft.title = r.dish;
+      draft.titleFromAI = true;
+    }
+    state.ai = { status: 'done', src, hint, result: r };
+  } catch (e) {
+    if (state.ai.abort !== ctrl) return;
+    console.error(e);
+    state.ai = ctrl.signal.aborted ? { status: 'idle' } : { status: 'error', src, hint, error: await online.explainError(e) };
+  }
+  if (state.draft === draft) renderSheet();
+}
+
+async function saveOffProduct(p) {
+  const f = off.toFood(p);
+  await customFoods.put(f);
+  addCustomToIndex(f);
+  return getFood(f.id);
+}
+
+/** Ergebnis von Claude -> Komponenten des Entwurfs (Datenbank, Open Food Facts oder Schätzung). */
+async function resolveAIItems(r) {
+  const out = [];
+  for (const x of r.items) {
+    const amount = Math.max(1, Math.min(3000, Math.round(Number(x.amount) || 0)));
+    const meta = { ai: true, aiConf: ['hoch', 'mittel', 'niedrig'].includes(x.confidence) ? x.confidence : 'mittel', aiNote: String(x.reason || '').slice(0, 200) };
+    let food = null;
+    if (x.source === 'db') food = online.dbFood(x.db_id);
+    if (!food && x.source === 'product' && r.products.has(String(x.product_code))) food = await saveOffProduct(r.products.get(String(x.product_code)));
+    if (food) {
+      out.push({ ...itemFromFood(food, amount), ...meta });
+      continue;
+    }
+    out.push({
+      foodId: null, name: String(x.name || 'Komponente').slice(0, 80), amount, unit: x.unit === 'ml' ? 'ml' : 'g',
+      portion: amount, src: 'KI', per100: online.per100FromAI(x.per100), ...meta,
+    });
+  }
+  return out;
+}
+
+// ---------- Offline (CLIP auf dem Gerät)
+async function runOffline(bitmap) {
   const draft = state.draft;
   try {
     if (!recognizer.isReady()) {
@@ -544,17 +654,62 @@ function openSheet() {
 }
 
 function closeSheet() {
+  state.ai.abort?.abort();
+  state.ai = { status: 'idle' };
   $('#sheet').hidden = true;
   document.body.style.overflow = '';
   if (state.draft?.photoURL && state.draft.isNew) URL.revokeObjectURL(state.draft.photoURL);
   state.draft = null;
 }
 
+function aiSourcesText(items) {
+  const c = { db: 0, off: 0, ki: 0 };
+  for (const it of items) {
+    if (!it.ai) continue;
+    if (it.src === 'KI') c.ki++;
+    else if (it.src === 'OFF') c.off++;
+    else c.db++;
+  }
+  return [c.db && `${c.db}× Nährwertdatenbank`, c.off && `${c.off}× Open Food Facts`, c.ki && `${c.ki}× Schätzung von Claude`].filter(Boolean).join(', ');
+}
+
+function aiHTML() {
+  const a = state.ai;
+  const d = state.draft;
+  if (a.status === 'running') {
+    return `<div class="card"><div class="row"><span class="spinner"></span><b class="small" id="aiText" aria-live="polite">${esc(a.text)}</b></div>
+      <p class="tiny muted" style="margin:6px 0 8px">Online-Analyse mit Claude – dauert meist 10–40 Sekunden.</p>
+      <button class="btn small" data-action="ai-cancel">Abbrechen</button></div>`;
+  }
+  const hintField = `<div class="row" style="margin-top:8px"><input id="aiHint" type="text" maxlength="300" placeholder="z. B. mit Topfen, halbe Portion, Cola zero" value="${esc(a.hint || '')}" aria-label="Hinweis für die Analyse"><button class="btn small" data-action="ai-retry">Neu analysieren</button></div>`;
+  if (a.status === 'error') {
+    return `<div class="notice warn"><strong>Online-Analyse fehlgeschlagen.</strong><br>${esc(a.error)}
+      <div class="chips" style="margin-top:8px"><button class="btn small" data-action="ai-retry">Nochmal versuchen</button><button class="btn small" data-action="ai-offline">Offline-Erkennung verwenden</button></div>
+      <div class="tiny" style="margin-top:6px">Einstellungen: Profil → Bilderkennung. Eintragen geht auch über „Komponente suchen“.</div></div>`;
+  }
+  if (a.status !== 'done') return '';
+  const r = a.result;
+  if (r.notFood || !r.items.length) {
+    return `<div class="notice warn"><strong>Kein Essen erkannt.</strong> ${esc(r.notes)}<br>Gib einen Hinweis und analysiere neu, oder suche die Komponenten.${hintField}</div>`;
+  }
+  const meta = [r.modelLabel, `${Math.round(r.ms / 1000)} s`, r.costUSD !== null ? `≈ ${fmtUSD(r.costUSD)}` : ''].filter(Boolean).join(' · ');
+  return `<div class="card stack ai-card">
+    <div class="row between" style="align-items:flex-start"><b class="small">✓ Online erkannt: ${esc(r.dish)}</b><span class="tiny muted" style="white-space:nowrap">${esc(meta)}</span></div>
+    ${r.notes ? `<p class="small muted" style="margin:0">${esc(r.notes)}</p>` : ''}
+    <p class="tiny muted" style="margin:0">Komponenten und Mengen sind Schätzungen von Claude – bitte prüfen und anpassen. Nährwerte: ${esc(aiSourcesText(d.items) || '–')}.</p>
+    <details><summary class="small">Falsch erkannt? Hinweis geben</summary>${hintField}</details>
+  </div>`;
+}
+
 function recogHTML() {
   const d = state.draft;
   if (!d.photo) return '';
+  if (state.ai.status !== 'idle') return aiHTML();
   const r = state.recog;
-  if (r.status === 'idle') return '';
+  if (r.status === 'idle') {
+    // gespeicherte Mahlzeit mit Foto: Analyse auf Wunsch
+    return online.hasKey() ? `<button class="btn block" data-action="ai-run">Foto online analysieren (Claude)</button>` : '';
+  }
   if (r.status === 'loading') {
     return `<div class="card"><div class="row"><span class="spinner"></span><b class="small">Bilderkennung wird vorbereitet…</b></div>
       <p class="tiny muted" style="margin:6px 0 8px">Beim ersten Mal wird das Modell (ca. 100 MB) heruntergeladen. Danach geht das offline und schnell.</p>
@@ -608,8 +763,10 @@ function itemHTML(it, idx) {
   const chipsFactors = [0.5, 1, 1.5, 2];
   return `<div class="item" data-idx="${idx}">
     <div class="item-head">
-      <div class="grow"><div class="item-name">${esc(shortName(it.name))}${it.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${it.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}</div>
-        <div class="item-src">${esc(food ? sourceLabel(food) : 'gespeicherte Werte')} · ${esc(it.name)}</div></div>
+      <div class="grow"><div class="item-name">${esc(shortName(it.name))}${it.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${it.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}${it.src === 'OFF' ? '<span class="tag">PRODUKT</span>' : ''}${it.src === 'KI' ? '<span class="tag">KI-SCHÄTZUNG</span>' : ''}</div>
+        <div class="item-src">${esc(food ? sourceLabel(food) : it.src === 'KI' ? 'Nährwerte von Claude geschätzt (kein Datenbank-Eintrag)' : 'gespeicherte Werte')} · ${esc(it.name)}</div>
+        ${it.ai && it.aiNote ? `<div class="ai-note">Claude, Sicherheit ${esc(it.aiConf)}: ${esc(it.aiNote)}</div>` : ''}
+        ${food?.warn ? `<div class="ai-note">⚠ ${esc(food.warn)}</div>` : ''}</div>
       ${food ? `<button class="icon-btn" data-action="fav" data-id="${food.id}" aria-pressed="${state.favs.has(food.id)}" aria-label="${state.favs.has(food.id) ? 'Aus Favoriten entfernen' : 'Als Favorit merken'}" style="font-size:20px">${state.favs.has(food.id) ? '★' : '☆'}</button>` : ''}
       <button class="icon-btn" data-action="item-remove" data-idx="${idx}" aria-label="Entfernen" style="font-size:18px">🗑</button>
     </div>
@@ -751,6 +908,7 @@ async function openMeal(id) {
   if (!m) return;
   state.draft = { ...m, items: m.items.map((i) => ({ ...i })), isNew: false, photoURL: photoURL(m) };
   state.recog = { status: 'idle', progress: 0, text: '', result: null, error: null };
+  state.ai = { status: 'idle' };
   openSheet();
 }
 
@@ -798,7 +956,48 @@ function closePicker() {
 }
 
 function foodTags(f) {
-  return `${f.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${f.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}`;
+  return `${f.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${f.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}${f.src === 'OFF' ? '<span class="tag">PRODUKT</span>' : ''}`;
+}
+
+function offRowHTML(p) {
+  const sub = [p.brand, p.quantity, p.complete ? '' : 'Angaben unvollständig', p.warn ? '⚠ Werte prüfen' : ''].filter(Boolean).join(' · ');
+  return `<div class="res-row"><button class="res" data-action="pick-off" data-code="${esc(p.code)}">
+    <span><div class="res-name">${esc(p.name)}<span class="tag">PRODUKT</span></div><div class="res-sub">${esc(sub)}</div></span>
+    <span class="res-kcal">${fmt(p.per100.k, 'kcal')} kcal<br><span class="tiny">/100 ${p.unit}</span></span></button></div>`;
+}
+
+function offSectionHTML(q) {
+  const o = state.off;
+  const head = '<div class="pick-sec">Online: Open Food Facts</div>';
+  if (o.q === q && o.status === 'loading') return `${head}<div class="row small" style="padding:8px 2px"><span class="spinner"></span> Suche online…</div>`;
+  if (o.q === q && o.status === 'done') {
+    const approx = o.results.length && o.results[0].approx;
+    return `${head}${approx ? '<div class="tiny muted" style="margin:0 2px 4px">Keine exakten Treffer – ähnliche Produkte (auf Marke achten):</div>' : ''}${o.results.length ? o.results.map(offRowHTML).join('') : '<div class="notice">Online nichts gefunden. Versuche weniger oder andere Wörter (z. B. nur den Produktnamen) oder den Barcode.</div>'}
+      <p class="tiny muted" style="margin:4px 2px">Packungsangaben aus <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (ODbL), von Freiwilligen erfasst – nicht amtlich geprüft. Ausgewählte Produkte werden gespeichert und sind danach auch offline auffindbar.</p>`;
+  }
+  if (o.q === q && o.status === 'error') return `${head}<div class="notice warn">${esc(o.error)} <button class="btn small" data-action="off-search">Nochmal</button></div>`;
+  const code = /^\d{8,14}$/.test(q);
+  return `<button class="btn block" data-action="off-search">🌐 ${code ? 'Barcode' : 'Markenprodukt'} online suchen (Open Food Facts)</button>`;
+}
+
+async function runOffSearch(q) {
+  q = String(q || '').trim();
+  if (q.length < 2) return;
+  if (navigator.onLine === false) return toast('Keine Internetverbindung.');
+  state.off.ctrl?.abort();
+  const ctrl = new AbortController();
+  state.off = { status: 'loading', q, results: [], ctrl };
+  renderPickerResults($('#pickerInput').value);
+  try {
+    const results = await off.search(q, { signal: ctrl.signal, limit: 12 });
+    if (state.off.ctrl !== ctrl) return;
+    state.off = { status: 'done', q, results };
+  } catch (e) {
+    if (state.off.ctrl !== ctrl) return;
+    console.error(e);
+    state.off = ctrl.signal.aborted ? { status: 'idle', q: '', results: [] } : { status: 'error', q, results: [], error: e?.name === 'AbortError' ? 'Zeitüberschreitung – Open Food Facts antwortet nicht.' : `Online-Suche fehlgeschlagen (${e.message || e}).` };
+  }
+  if (!$('#picker').hidden) renderPickerResults($('#pickerInput').value);
 }
 function resRowHTML(f, opt = {}) {
   const fav = state.favs.has(f.id);
@@ -816,13 +1015,14 @@ function renderPickerResults(q) {
   if (query) {
     const res = searchFoods(query);
     box.innerHTML = `${res.map((f) => resRowHTML(f)).join('')}
-      ${!res.length ? '<div class="notice">Nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“) oder lege ein eigenes Lebensmittel an.</div>' : ''}
+      ${!res.length ? '<div class="notice">Lokal nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“), suche das Produkt online oder lege ein eigenes Lebensmittel an.</div>' : ''}
+      ${offSectionHTML(query)}
       <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
     return;
   }
   const ctx = state.pickerCtx || { recentFoods: [], repeat: [] };
   const favFoods = [...state.favs].map((id) => getFood(id)).filter(Boolean);
-  const recipes = allFoods().filter((f) => f.src === 'REZ' || f.src === 'EIGEN').slice(0, 40);
+  const recipes = allFoods().filter((f) => f.src === 'REZ' || f.src === 'EIGEN' || f.src === 'OFF').slice(0, 60);
   const sec = (title) => `<div class="pick-sec">${title}</div>`;
   box.innerHTML = `
     ${ctx.repeat.length ? sec('Ganze Mahlzeit wiederholen') + ctx.repeat.map((m) => {
@@ -832,7 +1032,7 @@ function renderPickerResults(q) {
     }).join('') : ''}
     ${favFoods.length ? sec('Favoriten') + favFoods.map((f) => resRowHTML(f)).join('') : ''}
     ${ctx.recentFoods.length ? sec('Zuletzt gegessen') + ctx.recentFoods.map(({ food, amount }) => resRowHTML(food, { amount, sub: `zuletzt ${fmt(amount, food.u)} ${food.u}` })).join('') : ''}
-    ${sec('Zusammengesetzte Gerichte & eigene Lebensmittel')}
+    ${sec('Zusammengesetzte Gerichte, eigene Lebensmittel & gespeicherte Produkte')}
     ${!favFoods.length ? '<div class="tiny muted" style="margin:-2px 2px 4px">Tipp: Mit ☆ merkst du dir Lebensmittel als Favoriten.</div>' : ''}
     ${recipes.map((f) => resRowHTML(f)).join('')}
     <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
@@ -948,6 +1148,7 @@ document.addEventListener('click', async (ev) => {
     case 'manual':
       state.draft = newDraft();
       state.recog = { status: 'idle' };
+      state.ai = { status: 'idle' };
       openSheet();
       return openPicker(addFoodToDraft);
     case 'open-meal': return openMeal(el.dataset.id);
@@ -1009,6 +1210,12 @@ document.addEventListener('click', async (ev) => {
         d.slot = el.dataset.value;
         return renderSheet();
       }
+      if (el.dataset.name === 'aimode') {
+        const s = online.loadSettings();
+        if (el.dataset.value === 'online' && !s.key) return toast('Zuerst unten einen API-Schlüssel speichern.', 3000);
+        online.saveSettings({ ...s, mode: el.dataset.value });
+        return render();
+      }
       if (el.dataset.name === 'sex') {
         state.profile.sex = el.dataset.value;
         persistProfile();
@@ -1020,6 +1227,50 @@ document.addEventListener('click', async (ev) => {
     case 'picker-close':
       if (customFormContext) return closeCustomForm();
       return closePicker();
+    case 'pick-off': {
+      const p = state.off.results.find((x) => x.code === el.dataset.code);
+      if (!p) return;
+      const f = await saveOffProduct(p);
+      const cb = state.pickerCb;
+      closePicker();
+      if (cb && f) cb(f);
+      return;
+    }
+    case 'off-search': return runOffSearch($('#pickerInput').value);
+    case 'ai-cancel':
+      state.ai.abort?.abort();
+      state.ai = { status: 'idle' };
+      return renderSheet();
+    case 'ai-retry': {
+      if (!d) return;
+      const hint = $('#aiHint')?.value ?? state.ai.hint ?? '';
+      return runOnline(state.ai.src || d.photo, hint.trim());
+    }
+    case 'ai-run': return d?.photo && runOnline(d.photo);
+    case 'ai-offline': {
+      if (!d?.photo) return;
+      const src = state.ai.src || d.photo;
+      state.ai = { status: 'idle' };
+      const bmp = src instanceof Blob ? await createImageBitmap(src) : src;
+      return runOffline(bmp);
+    }
+    case 'ai-key-save': {
+      const key = ($('#aiKey')?.value || '').trim();
+      if (!key) return toast('Bitte den Schlüssel einfügen.');
+      if (!/^sk-ant-/.test(key)) return toast('Das sieht nicht nach einem Anthropic-API-Schlüssel aus (beginnt mit „sk-ant-“).', 4000);
+      const s = online.loadSettings();
+      online.saveSettings({ ...s, key, mode: 'online' });
+      await render();
+      return testAIKey();
+    }
+    case 'ai-key-test': return testAIKey();
+    case 'ai-key-delete': {
+      if (!confirm('API-Schlüssel von diesem Gerät entfernen? (In der Claude Console bleibt er bestehen – dort kannst du ihn bei Bedarf löschen.)')) return;
+      const s = online.loadSettings();
+      online.saveSettings({ ...s, key: '', mode: 'offline' });
+      render();
+      return toast('Schlüssel entfernt');
+    }
     case 'pick': {
       const f = getFood(el.dataset.id);
       const cb = state.pickerCb;
@@ -1049,6 +1300,8 @@ document.addEventListener('click', async (ev) => {
       return toast('Mahlzeit übernommen – Mengen prüfen');
     }
     case 'meal-copy': {
+      state.ai.abort?.abort();
+      state.ai = { status: 'idle' };
       const now = new Date();
       const copy = newDraft({
         date: localDate(now), ts: now.toISOString(), slot: d.slot, title: d.title || '',
@@ -1116,9 +1369,15 @@ function addFoodToDraft(food, amount) {
 document.addEventListener('input', (ev) => {
   const el = ev.target;
   const d = state.draft;
-  if (el.id === 'pickerInput') return renderPickerResults(el.value);
+  if (el.id === 'pickerInput') {
+    renderPickerResults(el.value);
+    const q = el.value.trim();
+    if (/^\d{8,14}$/.test(q) && off.validBarcode(q) && state.off.q !== q) runOffSearch(q); // vollständiger Barcode
+    return;
+  }
   if (el.dataset.action === 'meal-title' && d) {
     d.title = el.value;
+    d.titleFromAI = false;
     return;
   }
   if (el.dataset.action === 'amount' && d) {
@@ -1188,6 +1447,11 @@ document.addEventListener('change', async (ev) => {
     }
     return;
   }
+  if (el.dataset.action === 'ai-model') {
+    online.saveSettings({ ...online.loadSettings(), model: el.value });
+    render();
+    return toast(`Modell: ${online.modelInfo(el.value).label}`, 1500);
+  }
   if (el.dataset.action === 'variant' && d && el.value) {
     const idx = Number(el.dataset.idx);
     const f = getFood(el.value);
@@ -1238,10 +1502,34 @@ document.addEventListener('submit', (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.id === 'pickerInput') {
+    ev.preventDefault();
+    return runOffSearch(ev.target.value);
+  }
+  if (ev.key === 'Enter' && ev.target.id === 'aiHint') {
+    ev.preventDefault();
+    return document.querySelector('[data-action="ai-retry"]')?.click();
+  }
+  if (ev.key === 'Enter' && ev.target.id === 'aiKey') {
+    ev.preventDefault();
+    return document.querySelector('[data-action="ai-key-save"]')?.click();
+  }
   if (ev.key !== 'Escape') return;
   if (!$('#picker').hidden) return customFormContext ? closeCustomForm() : closePicker();
   if (!$('#sheet').hidden) closeSheet();
 });
+
+async function testAIKey() {
+  const s = online.loadSettings();
+  if (!s.key) return;
+  toast('Prüfe Schlüssel…', 1500);
+  try {
+    await online.testKey(s.key);
+    toast(`Schlüssel funktioniert ✓ – Fotos werden jetzt mit ${online.modelInfo(s.model).label} analysiert.`, 4000);
+  } catch (e) {
+    toast(await online.explainError(e), 6000);
+  }
+}
 
 function persistProfile() {
   saveProfile(state.profile);
@@ -1282,4 +1570,4 @@ async function init() {
 init();
 
 // Für Tests/Debugging
-window.__teller = { state, recognizer, render };
+window.__teller = { state, recognizer, online, off, render };

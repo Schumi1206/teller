@@ -1,14 +1,21 @@
-# Teller – Essen per Foto tracken (lokal & offline)
+# Teller – Essen per Foto tracken
 
 Mahlzeit fotografieren → die App schlägt das Gericht vor → du bestätigst und passt die Menge an →
 Balken zeigen, wie weit du bei Energie, Protein, Kohlenhydraten, Fett, Ballaststoffen,
 gesättigten Fettsäuren, Zucker und Salz für den Tag bist.
 
-Alles läuft im Browser auf dem Gerät: keine Cloud, kein Konto. Fotos und Daten verlassen das Gerät nicht.
+Daten bleiben auf dem Gerät: kein Konto, kein eigener Server. Fotos verlassen das Gerät nur, wenn du die
+**Online-Analyse** einschaltest (dann gehen sie an die Claude-API von Anthropic, siehe unten).
 
 ## Was die App kann
 
-- **Foto-Erkennung auf dem Gerät**: CLIP ViT-B/16 (OpenAI, MIT-Lizenz) als int8-ONNX-Modell
+- **Online-Fotoanalyse mit Claude** (Standard, sobald ein API-Schlüssel hinterlegt ist): Claude erkennt die
+  Komponenten auf dem Foto, schätzt die Mengen und sucht die Nährwerte selbst – zuerst in der lokalen
+  Datenbank, bei Markenprodukten in Open Food Facts. Nur wenn nichts passt, schätzt Claude die Werte
+  (in der App als „KI-SCHÄTZUNG“ markiert). Ein Hinweisfeld („halbe Portion“, „ohne Sauce“) verfeinert das Ergebnis.
+- **Online-Produktsuche** (Open Food Facts): in der Suche „Online suchen“ oder einen Barcode (EAN) eintippen.
+  Übernommene Produkte werden lokal gespeichert und sind danach auch offline in der Suche.
+- **Foto-Erkennung auf dem Gerät** (Offline-Ersatz): CLIP ViT-B/16 (OpenAI, MIT-Lizenz) als int8-ONNX-Modell
   (84 MB) über ONNX Runtime Web (WASM). Zero-Shot-Vergleich mit 673 Gerichten/Lebensmitteln.
   Ca. 0,6–0,9 s pro Foto im Desktop-Chromium (gemessen); am Handy vermutlich langsamer (nicht gemessen).
 - **Lernt mit**: Bestätigte Fotos werden lokal gespeichert. Sieht ein neues Foto einem früheren sehr ähnlich,
@@ -27,9 +34,51 @@ Alles läuft im Browser auf dem Gerät: keine Cloud, kein Konto. Fotos und Daten
 - **Gewichtsverlauf** mit Bauchumfang: Tageswerte, 7-Tage-Schnitt, Trend (Regression über 3 Wochen) und
   Zielkorridor je Ziel (siehe unten). Die neueste Messung wird als Profilgewicht übernommen.
 - **Verlauf** (14 Tage), **Sicherung** als JSON exportieren/importieren (inkl. Messungen und Favoriten).
-- **Offline**: Service Worker cacht App, Datenbank, Laufzeit und Modell.
+- **Offline**: Service Worker cacht App, Datenbank, Laufzeit und Modell. Ohne Internet oder ohne Schlüssel
+  nutzt die App automatisch die Erkennung auf dem Gerät.
+
+## Online-Analyse einrichten (Claude-API)
+
+Die App ruft die Claude-API direkt vom Browser aus auf – mit **deinem eigenen API-Schlüssel**. Es gibt keinen
+Zwischenserver; der Schlüssel liegt nur im Speicher des Browsers auf deinem Gerät (localStorage) und ist
+nicht im Export enthalten.
+
+1. Konto in der Claude Console anlegen: https://platform.claude.com
+2. Unter *Billing* Guthaben kaufen (Mindestbetrag laut Anthropic 5 US-$; die API hat kein Gratis-Kontingent).
+3. Unter *Spend limits* (https://platform.claude.com/spending/spend-limits) ein **monatliches Ausgabenlimit** setzen (empfohlen, z. B. 5 $).
+4. Unter *API Keys* einen Schlüssel erzeugen (beginnt mit `sk-ant-`).
+5. In der App: *Profil → Bilderkennung* → Schlüssel einfügen → „Speichern & testen“. Modell wählen.
+
+**Kosten pro Foto (Schätzung, nicht gemessen mit echter API):** Opus 5.5 ca. 5–10 Cent, Sonnet 5.5 ca. 2–5 Cent,
+Haiku 5.5 unter 1 Cent. Grundlage: Listenpreise (pro 1 Mio. Token: Opus 5.5 $4 Eingabe / $20 Ausgabe,
+Sonnet 5.5 $2 / $10, Haiku 5.5 $0,10 / $0,50), Foto auf 1280 px verkleinert (≈ 1.000–2.100 Bild-Token),
+1–4 Runden mit Werkzeugaufrufen. Die App zeigt nach jeder Analyse die tatsächlich angefallenen Kosten
+(aus der Token-Abrechnung der Antwort) und den Monatsverbrauch; maßgeblich ist die Abrechnung in der Console.
+
+**Datenschutz:** Bei der Online-Analyse gehen das Foto (verkleinert) und dein Hinweistext an Anthropic,
+Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Tagebuch und Gewicht werden nicht übertragen. Wer das nicht möchte, stellt im Profil auf „Nur offline“.
+
+**Sicherheit:** Ein API-Schlüssel im Browser ist für eine persönliche App auf dem eigenen Gerät vertretbar,
+aber nicht für eine App, die andere mit deinem Schlüssel nutzen. Gib das Gerät bzw. den Browser-Speicher
+nicht weiter; bei Verdacht den Schlüssel in der Console löschen. Das Ausgabenlimit begrenzt den möglichen Schaden.
+
+## Open Food Facts
+
+Produktdaten (Markenprodukte, Barcodes) kommen aus der offenen Datenbank Open Food Facts (Lizenz ODbL).
+Die Werte werden von Freiwilligen eingetragen und sind **nicht amtlich geprüft**. Die App prüft deshalb die
+Energie gegen kJ und gegen die Nährstoffe (4/4/9 kcal pro g Protein/Kohlenhydrate/Fett) und markiert
+widersprüchliche Produkte mit „⚠ Werte prüfen“. Beispiel: Red Bull (EAN 90162602) ist dort mit 463 kcal
+eingetragen, die kJ-Angabe (194 kJ ≈ 46 kcal) passt aber zum Zuckergehalt – die App verwendet 46 kcal.
+Bei wichtigen Werten lieber mit der Packung vergleichen.
 
 ## Wie genau ist das? (ehrlich)
+
+**Online-Analyse (Claude):** Dafür gibt es in diesem Projekt **keine eigene Messung** – es lag beim Bauen kein
+API-Schlüssel vor, getestet wurde nur der Ablauf mit nachgestellten Antworten. Wie gut Erkennung und
+Mengenschätzung mit echten Fotos sind, zeigt erst die Nutzung. Mengen aus einem Foto bleiben grundsätzlich
+Schätzungen (Teller, Besteck und Verpackungen helfen als Größenvergleich).
+
+**Offline-Erkennung (CLIP):**
 
 1. **Erkennung, *was* es ist** – eigener Test mit 960 Fotos aus dem Food-101-Datensatz,
    24 Gerichtsarten mit Gegenstück in der Datenbank (`tools/eval_food101.mjs`):
@@ -114,6 +163,9 @@ js/app.js                        App-Logik (Vanilla JS, ES-Module)
 js/nutrition.js                  Tagesbedarf, Balken-Logik
 js/foods.js                      Datenbank, Suche, Synonyme
 js/recognizer.js                 CLIP-Erkennung (ONNX Runtime Web)
+js/online.js                     Online-Analyse mit Claude (Werkzeuge: Datenbank, Open Food Facts)
+js/off.js                        Open-Food-Facts-Abfragen, Plausibilitätsprüfung
+js/vendor/anthropic-sdk.mjs      Anthropic TypeScript SDK, gebündelt (Apache-2.0; npm run vendor-sdk)
 js/store.js                      IndexedDB / localStorage, Export/Import
 js/body.js                       Gewichtstrend, 7-Tage-Schnitt, Zielkorridor
 js/chart.js                      Gewichtsdiagramm (SVG)
@@ -141,6 +193,9 @@ Neue Rezepte/Portionsregeln: in `tools/build_foods.py` (`RECIPES`, `PORTION_RULE
   Hinweis: Es gibt inzwischen eine neuere Version (V7.x); diese App nutzt den frei gespiegelten Stand V6.1 (2019).
 - Bilderkennung: CLIP (OpenAI, MIT), ONNX-Export `Xenova/clip-vit-base-patch16`.
 - Laufzeit: ONNX Runtime Web (Microsoft, MIT).
+- Online-Analyse: Claude-API von Anthropic über das Anthropic TypeScript SDK (Apache-2.0).
+  Preise: https://platform.claude.com/docs/en/about-claude/pricing
+- Produktdaten: Open Food Facts (https://world.openfoodfacts.org), Datenbank unter ODbL, Inhalte unter DbCL.
 - Referenzwerte: DGE/ÖGE-Referenzwerte für die Nährstoffzufuhr; Konsensuspapier Zucker DAG/DDG/DGE 2018;
   DGE-Stellungnahme Speisesalz 2016.
 - Sportziele: Jäger et al. 2017, ISSN Position Stand: Protein and Exercise (JISSN 14:20);

@@ -7,10 +7,13 @@
     "foods": "python3 build_foods.py source/SwissfoodDB && python3 build_clip_labels.py",
     "embeddings": "node build_embeddings.mjs",
     "model": "sh fetch_model.sh",
-    "vendor": "mkdir -p ../js/vendor/ort && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm ../js/vendor/ort/"
+    "vendor": "mkdir -p ../js/vendor/ort && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm ../js/vendor/ort/",
+    "vendor-sdk": "esbuild anthropic-entry.mjs --bundle --format=esm --platform=browser --target=es2020 --minify --legal-comments=eof \"--banner:js=/*! @anthropic-ai/sdk (gebündelt) – Apache-2.0, siehe anthropic-sdk-LICENSE.txt – https://github.com/anthropics/anthropic-sdk-typescript */\" --outfile=../js/vendor/anthropic-sdk.mjs && cp node_modules/@anthropic-ai/sdk/LICENSE ../js/vendor/anthropic-sdk-LICENSE.txt"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@huggingface/transformers": "^4.3.2",
+    "esbuild": "^0.28.2",
     "onnxruntime-web": "1.31.1"
   }
 }

@@ -108,7 +108,7 @@ export async function loadFoods() {
   const data = await res.json();
   meta = data.meta;
   const custom = await customFoods.all().catch(() => []);
-  foods = [...data.foods, ...custom.map((c) => ({ ...c, src: 'EIGEN' }))];
+  foods = [...data.foods, ...custom.map((c) => ({ ...c, src: c.src === 'OFF' ? 'OFF' : 'EIGEN' }))];
   byId = new Map(foods.map((f) => [f.id, f]));
   for (const f of foods) {
     f._h = buildHaystack(f);
@@ -118,7 +118,7 @@ export async function loadFoods() {
 }
 
 export function addCustomToIndex(f) {
-  const e = { ...f, src: 'EIGEN' };
+  const e = { ...f, src: f.src === 'OFF' ? 'OFF' : 'EIGEN' };
   e._h = buildHaystack(e);
   e._n = norm(e.n);
   const idx = foods.findIndex((x) => x.id === e.id);
@@ -190,6 +190,7 @@ export function searchFoods(query, limit = 40) {
     }
     if (!ok) continue;
     if (f.src === 'EIGEN') score += 1.5;
+    if (f.src === 'OFF') score += 1;
     if (f.src === 'REZ') score += 0.5;
     if (/zubereitet|gekocht|gebraten|gebacken|gedämpft/.test(f.n)) score += 0.3;
     if (/, roh|trocken|ungebacken/.test(f.n)) score -= 0.3;
@@ -216,5 +217,6 @@ export function per100Of(food) {
 export function sourceLabel(food) {
   if (food.src === 'REZ') return 'Rezept-Schätzung aus Datenbank-Zutaten';
   if (food.src === 'EIGEN') return 'Eigenes Lebensmittel';
+  if (food.src === 'OFF') return 'Open Food Facts (Packungsangaben, ODbL)';
   return 'Schweizer Nährwertdatenbank';
 }
