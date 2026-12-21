@@ -193,8 +193,11 @@ async function renderToday() {
     ? ''
     : `<div class="card"><h3>Willkommen 👋</h3><p class="small muted" style="margin:0 0 10px">Die Balken nutzen gerade Beispielwerte. Lege dein Profil an (Alter, Größe, Gewicht, Aktivität), damit dein persönlicher Tagesbedarf berechnet wird.</p><button class="btn primary small" data-tab="profile">Profil anlegen</button></div>`;
 
+  const weigh = await weighPromptHTML();
+
   view.innerHTML = `
     ${welcome}
+    ${weigh}
     <div class="card">
       <div class="row between"><h3 style="margin:0">Energie</h3><button class="info-btn" data-action="note" data-key="k" aria-label="Erklärung zu Energie">ⓘ</button></div>
       <div class="hero" style="margin-top:8px"><span class="hero-value">${fmt(kcal, 'kcal')}</span><span class="hero-unit">kcal</span></div>
@@ -210,6 +213,36 @@ async function renderToday() {
     ${mealsHTML}
     <p class="foot">Alle Werte sind Schätzungen auf Basis von Standardrezepten und deiner Mengenangabe – keine medizinische Beratung.</p>
   `;
+}
+
+// ---------------------------------------------------------------- Wöchentliches Wiegen
+// Fragt beim Öffnen der App nach dem Gewicht, wenn die letzte Messung 7+ Tage her ist.
+// (Eine Web-App kann ohne Server keine zeitgesteuerte Benachrichtigung schicken – daher beim Öffnen.)
+const WEIGH_EVERY = 7;
+const WEIGH_SNOOZE_KEY = 'teller.weighSnooze';
+const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+
+async function weighPromptHTML() {
+  const today = localDate();
+  if (!state.hasProfile || state.date !== today) return '';
+  if ((localStorage.getItem(WEIGH_SNOOZE_KEY) || '') >= today) return '';
+  const w = weightEntries(await bodyStore.all());
+  const last = w[w.length - 1];
+  const ago = last ? daysBetween(last.date, today) : Infinity;
+  if (ago < WEIGH_EVERY) return '';
+  const lastTxt = last
+    ? `Letzte Messung vor ${ago} Tagen: <b>${dec1(last.weight)} kg</b>.`
+    : `Noch keine Messung eingetragen – dein Profil rechnet mit <b>${dec1(state.profile.weight)} kg</b>.`;
+  return `<div class="card weigh-card">
+    <h3>⚖️ Zeit fürs wöchentliche Wiegen</h3>
+    <p class="small muted" style="margin:0 0 10px">${lastTxt} Am besten vergleichbar: morgens, nach dem WC, vor dem Frühstück.</p>
+    <form id="weighForm" class="row" style="gap:8px;align-items:flex-end">
+      <input type="hidden" name="date" value="${today}">
+      <div class="field grow" style="margin:0"><label for="wWeight">Gewicht heute (kg)</label><input id="wWeight" name="weight" type="number" inputmode="decimal" step="0.1" min="25" max="350" required placeholder="${dec1(last ? last.weight : state.profile.weight)}"></div>
+      <button class="btn primary" type="submit">Speichern</button>
+    </form>
+    <button class="btn small" style="margin-top:8px" data-action="weigh-later">Morgen erinnern</button>
+  </div>`;
 }
 
 // ---------------------------------------------------------------- Verlauf
@@ -1425,6 +1458,9 @@ document.addEventListener('click', async (ev) => {
       closeCustomForm();
       return render();
     }
+    case 'weigh-later':
+      localStorage.setItem(WEIGH_SNOOZE_KEY, localDate());
+      return render();
     case 'body-delete': {
       if (!confirm('Diese Messung löschen?')) return;
       await bodyStore.delete(el.dataset.date);
@@ -1596,7 +1632,7 @@ document.addEventListener('submit', (ev) => {
     ev.preventDefault();
     submitCustomForm(ev.target);
   }
-  if (ev.target.id === 'bodyForm') {
+  if (ev.target.id === 'bodyForm' || ev.target.id === 'weighForm') {
     ev.preventDefault();
     saveBodyForm(ev.target);
   }
