@@ -1,6 +1,6 @@
 // Teller – App-Logik (Vanilla JS, keine Build-Schritte nötig).
 import {
-  NUTRIENTS, NUTRIENT_KEYS, PAL_LEVELS, GOALS, DEFAULT_PROFILE, targetNotes, goalOf,
+  NUTRIENTS, NUTRIENT_KEYS, MICROS, MICRO_KEYS, PAL_LEVELS, GOALS, DEFAULT_PROFILE, targetNotes, goalOf,
   computeTargets, dayTotals, mealTotals, itemNutrients, fmt, meterState, proteinPerKg,
 } from './nutrition.js';
 import {
@@ -158,9 +158,21 @@ function meterHTML(n, value, target, unknown, opts = {}) {
 }
 
 // ---------------------------------------------------------------- Heute
+/** Mahlzeiten von vor dem Mikronährstoff-Update: fehlende Werte aus der Datenbank ergänzen (nur Anzeige). */
+function withMicros(list) {
+  for (const m of list) for (const it of m.items || []) {
+    if (!it.per100 || !it.foodId || MICRO_KEYS.every((k) => k in it.per100)) continue;
+    const f = getFood(it.foodId);
+    if (f) for (const k of MICRO_KEYS) if (!(k in it.per100)) it.per100[k] = f[k] ?? null;
+  }
+  return list;
+}
+
+const MICRO_OPEN_KEY = 'teller.microsOpen';
+
 async function renderToday() {
   const view = $('#view-today');
-  const list = await mealStore.byDate(state.date);
+  const list = withMicros(await mealStore.byDate(state.date));
   const tot = dayTotals(list);
   const { targets: t } = targets();
   const energy = NUTRIENTS[0];
@@ -210,9 +222,21 @@ async function renderToday() {
         ${NUTRIENTS.slice(1).map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key))).join('')}
       </div>
     </div>
+    <details class="card micros" id="microsCard"${localStorage.getItem(MICRO_OPEN_KEY) === '1' ? ' open' : ''}>
+      <summary><h3 style="display:inline">Mikronährstoffe</h3> <span class="tiny muted">${microSummary(tot, t)}</span></summary>
+      <p class="tiny muted" style="margin:8px 0 12px">Mindestmengen nach DGE/ÖGE, angepasst an dein Profil – eigene Werte im Profil unter „Tagesziele“. Nur Lebensmittel aus der Datenbank liefern diese Werte; KI-Schätzungen und die meisten Online-Produkte nicht.</p>
+      <div class="meters">
+        ${MICROS.map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key))).join('')}
+      </div>
+    </details>
     ${mealsHTML}
     <p class="foot">Alle Werte sind Schätzungen auf Basis von Standardrezepten und deiner Mengenangabe – keine medizinische Beratung.</p>
   `;
+}
+
+function microSummary(tot, t) {
+  const done = MICROS.filter((n) => tot[n.key] >= t[n.key]).length;
+  return `· ${done} von ${MICROS.length} erreicht`;
 }
 
 // ---------------------------------------------------------------- Wöchentliches Wiegen
@@ -440,6 +464,19 @@ async function renderProfile() {
         <td class="num"><input type="number" inputmode="decimal" step="any" min="0" placeholder="auto" value="${p.overrides?.[n.key] ?? ''}" data-override="${n.key}" aria-label="Eigener Wert ${esc(n.label)}"></td></tr>`).join('')}
       </tbody>
     </table>
+    <details class="micro-targets" style="margin-top:12px"${MICROS.some((n) => p.overrides?.[n.key] !== undefined) ? ' open' : ''}>
+      <summary>Mikronährstoffe</summary>
+      <p class="tiny muted" style="margin:6px 0 8px">Automatisch nach DGE/ÖGE für ${p.sex === 'w' ? 'Frauen' : p.sex === 'm' ? 'Männer' : 'Erwachsene (Mittel aus Frauen/Männer)'}${p.sex !== 'm' ? `, ${p.age} Jahre` : ''}. Bei ärztlich festgestelltem Mangel oder anderer Empfehlung eigenen Wert eintragen.</p>
+      <table class="targets">
+        <thead><tr><th>Nährstoff</th><th class="num">Auto</th><th class="num">Eigener Wert</th></tr></thead>
+        <tbody>
+        ${MICROS.map((n) => `<tr>
+          <td>${esc(n.label)}<br><span class="tiny muted">Mindestmenge${n.key === 'vd' ? ' · ohne Sonne' : ''}</span></td>
+          <td class="num">${fmt(auto[n.key], n.unit)} ${n.unit}</td>
+          <td class="num"><input type="number" inputmode="decimal" step="any" min="0" placeholder="auto" value="${p.overrides?.[n.key] ?? ''}" data-override="${n.key}" aria-label="Eigener Wert ${esc(n.label)}"></td></tr>`).join('')}
+        </tbody>
+      </table>
+    </details>
     <p class="tiny muted" style="margin:8px 0 0">Aktiv: ${fmt(t.k, 'kcal')} kcal · Protein ${fmt(t.pr, 'g')} g · Fett ${fmt(t.f, 'g')} g · KH ${fmt(t.ch, 'g')} g</p>
   </div>
 
@@ -1626,6 +1663,11 @@ document.addEventListener('change', async (ev) => {
     render();
   }
 });
+
+// Auf-/Zuklappen des Mikronährstoff-Bereichs merken ('toggle' blubbert nicht -> Capture)
+document.addEventListener('toggle', (ev) => {
+  if (ev.target.id === 'microsCard') localStorage.setItem(MICRO_OPEN_KEY, ev.target.open ? '1' : '0');
+}, true);
 
 document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'customForm') {

@@ -108,7 +108,17 @@ export function normalize(p) {
   const f = num(n.fat_100g);
   const ch = num(n.carbohydrates_100g);
   const { k, warn } = checkEnergy(num(n['energy-kcal_100g']), num(n['energy-kj_100g']) ?? num(n.energy_100g), pr, f, ch);
-  const per100 = { k, pr, f, sf: num(n['saturated-fat_100g']), ch, su: num(n.sugars_100g), fi: num(n.fiber_100g), sa };
+  // Mikronährstoffe stehen bei OFF in Gramm pro 100 g -> mg bzw. µg (meist nicht angegeben -> null)
+  const micro = (key, factor) => {
+    const v = num(n[`${key}_100g`]);
+    return v === null ? null : Math.round(v * factor * 100) / 100;
+  };
+  const per100 = {
+    k, pr, f, sf: num(n['saturated-fat_100g']), ch, su: num(n.sugars_100g), fi: num(n.fiber_100g), sa,
+    mg: micro('magnesium', 1e3), zn: micro('zinc', 1e3), vd: micro('vitamin-d', 1e6), ca: micro('calcium', 1e3),
+    fe: micro('iron', 1e3), io: micro('iodine', 1e6), b12: micro('vitamin-b12', 1e6),
+    fo: micro('vitamin-b9', 1e6) ?? micro('folates', 1e6),
+  };
   const qty = parseAmount(p.quantity);
   const serving = parseAmount(p.serving_size);
   const cats = Array.isArray(p.categories_tags) ? p.categories_tags : [];

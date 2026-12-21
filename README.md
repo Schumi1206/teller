@@ -139,6 +139,26 @@ Schätzungen (Teller, Besteck und Verpackungen helfen als Größenvergleich).
 | Zucker | < 10 % der Energie für **freie** Zucker (DAG/DDG/DGE 2018). Die Datenbank kennt nur **Gesamt**zucker → Balken überzeichnet eher |
 | Salz | bis 6 g/Tag (DGE-Orientierungswert) |
 
+### Mikronährstoffe (einklappbarer Bereich auf „Heute“)
+
+Mindestmengen für Erwachsene nach DGE/ÖGE, im Profil einzeln überschreibbar. Werte kommen aus der Schweizer
+Nährwertdatenbank; KI-Schätzungen und die meisten Open-Food-Facts-Produkte liefern keine Mikronährstoffe
+(Balken zeigt dann „Werte teils unbekannt“).
+
+| Nährstoff | Männer | Frauen | Hinweis |
+|---|---|---|---|
+| Magnesium | 350 mg | 300 mg | Schätzwert (Fassung 2021, 25–<51 J.), hier für alle Erwachsenen |
+| Zink | 14 mg | 8 mg | mittlere Phytatzufuhr (2019); niedrig 11/7, hoch 16/10 mg |
+| Vitamin D | 20 µg | 20 µg | Schätzwert bei **fehlender** Eigensynthese – Hauptquelle ist Sonnenlicht |
+| Calcium | 1000 mg | 1000 mg | |
+| Eisen | 11 mg | 16 mg (bis 50 J.), 14 mg (ab 51) | Neufassung 2023 |
+| Jod | 150 µg | 150 µg | Neufassung 2025 (vorher 200/180 µg) |
+| Vitamin B12 | 4,0 µg | 4,0 µg | Schätzwert |
+| Folat | 300 µg | 300 µg | Folat-Äquivalente |
+
+„Divers/keine Angabe“: Mittel aus beiden Werten. Omega-3 und Vitamin K2 fehlen bewusst: Die Datenbank führt nur
+mehrfach ungesättigte Fettsäuren gesamt bzw. kein K2, und für K2 gibt es keinen eigenen Referenzwert (EFSA 2017).
+
 Mifflin-St Jeor gilt als genaueste der gängigen Formeln (Frankenfield et al. 2005), weicht individuell aber oft um ±10 % ab.
 Alle Ziele lassen sich im Profil überschreiben.
 

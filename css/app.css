@@ -372,3 +372,10 @@ a { color: var(--accent); }
   .scan-frame i { animation: scanline 1.6s ease-in-out infinite alternate; }
   @keyframes scanline { from { top: 15%; } to { top: 85%; } }
 }
+
+/* Mikronährstoffe (einklappbar) */
+details.micros > summary { list-style: none; display: flex; align-items: baseline; gap: 6px; }
+details.micros > summary::-webkit-details-marker { display: none; }
+details.micros > summary::after { content: '▾'; margin-left: auto; color: var(--ink-2); transition: transform .2s; }
+details.micros:not([open]) > summary::after { transform: rotate(-90deg); }
+details.micros > summary h3 { margin: 0; }

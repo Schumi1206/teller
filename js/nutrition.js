@@ -24,7 +24,44 @@ export const NUTRIENTS = [
   { key: 'sa', label: 'Salz', unit: 'g', kind: 'max' },
 ];
 
-export const NUTRIENT_KEYS = NUTRIENTS.map((n) => n.key);
+// Mikronährstoffe (einklappbarer Bereich). Daten: Schweizer Nährwertdatenbank V6.1.
+// Referenzwerte für Erwachsene: DGE/ÖGE (geprüft Dez. 2026):
+//  - Magnesium: Schätzwert 350 mg (m) / 300 mg (w), 25–<51 J. (Fassung 2021); hier für alle Erwachsenen.
+//  - Zink: 14 mg (m) / 8 mg (w) bei mittlerer Phytatzufuhr (2019; niedrig 11/7, hoch 16/10).
+//  - Vitamin D: Schätzwert 20 µg bei FEHLENDER Eigensynthese (Sonne) – über Essen kaum erreichbar.
+//  - Calcium: 1000 mg (19+ J.).
+//  - Eisen: 11 mg (m); Frauen 16 mg bis 50 J. (mit Menstruation), 14 mg ab 51 J. (Neufassung 2023).
+//  - Jod: 150 µg (Neufassung 2025, vorher 200/180 µg).
+//  - Vitamin B12: Schätzwert 4,0 µg.  - Folat: 300 µg Folat-Äquivalente.
+export const MICROS = [
+  { key: 'mg', label: 'Magnesium', unit: 'mg', kind: 'min' },
+  { key: 'zn', label: 'Zink', unit: 'mg', kind: 'min' },
+  { key: 'vd', label: 'Vitamin D', unit: 'µg', kind: 'min' },
+  { key: 'ca', label: 'Calcium', unit: 'mg', kind: 'min' },
+  { key: 'fe', label: 'Eisen', unit: 'mg', kind: 'min' },
+  { key: 'io', label: 'Jod', unit: 'µg', kind: 'min' },
+  { key: 'b12', label: 'Vitamin B12', unit: 'µg', kind: 'min' },
+  { key: 'fo', label: 'Folat', unit: 'µg', kind: 'min' },
+];
+export const MICRO_KEYS = MICROS.map((n) => n.key);
+
+/** Alle Nährstoffe, die pro Lebensmittel gespeichert und summiert werden. */
+export const NUTRIENT_KEYS = [...NUTRIENTS.map((n) => n.key), ...MICRO_KEYS];
+
+/** Mikronährstoff-Referenzwerte nach Geschlecht/Alter (divers: Mittel aus m und w). */
+export function microTargets(p) {
+  const by = (m, w) => (p.sex === 'm' ? m : p.sex === 'w' ? w : (m + w) / 2);
+  return {
+    mg: by(350, 300),
+    zn: by(14, 8),
+    vd: 20,
+    ca: 1000,
+    fe: by(11, p.age >= 51 ? 14 : 16),
+    io: 150,
+    b12: 4,
+    fo: 300,
+  };
+}
 
 export const PAL_LEVELS = [
   { value: 1.3, label: 'Sehr wenig Bewegung', hint: 'überwiegend sitzend oder liegend (PAL 1,2–1,3)' },
@@ -129,6 +166,7 @@ export function computeTargets(p) {
     sf: Math.round((kcal * 0.1) / 9),
     su: Math.round((kcal * 0.1) / 4),
     sa: 6,
+    ...microTargets(p),
   };
   const auto = { ...t };
   for (const [k, v] of Object.entries(p.overrides || {})) {
@@ -167,6 +205,14 @@ export const TARGET_NOTES = {
   sf: 'Höchstens 10 % der Energie.',
   su: 'Grenze < 10 % der Energie gilt für FREIE Zucker. Die Datenbank kennt nur Gesamtzucker (inkl. Obst/Milch) – der Balken überzeichnet daher eher.',
   sa: 'DGE: Orientierungswert bis 6 g Speisesalz pro Tag.',
+  mg: 'DGE/ÖGE-Schätzwert: 350 mg (Männer) bzw. 300 mg (Frauen). Phytat aus Vollkorn und Hülsenfrüchten kann die Aufnahme senken.',
+  zn: 'DGE/ÖGE: 14 mg (Männer) bzw. 8 mg (Frauen) bei mittlerer Phytatzufuhr. Viel Vollkorn/Hülsenfrüchte und wenig Fleisch: eher 16 bzw. 10 mg; wenig davon: 11 bzw. 7 mg – bei Bedarf eigenen Wert im Profil eintragen.',
+  vd: 'DGE/ÖGE-Schätzwert 20 µg gilt, wenn der Körper KEIN Vitamin D selbst bildet. Normalerweise stammt der Großteil aus Sonnenlicht auf der Haut – über Essen allein erreicht man den Wert kaum. Ob du genug hast, zeigt nur eine Blutmessung (25-OH-D).',
+  ca: 'DGE/ÖGE: 1000 mg pro Tag für Erwachsene.',
+  fe: 'DGE/ÖGE (2023): 11 mg (Männer), 16 mg (Frauen mit Menstruation), 14 mg (Frauen nach den Wechseljahren). Die App nimmt bei Frauen bis 50 Jahre 16 mg an.',
+  io: 'DGE/ÖGE (2025): 150 µg pro Tag. Die Datenbank kennt Jodsalz in Fertiggerichten nur teilweise – zu Hause mit Jodsalz gesalzenes Essen ist eher unterschätzt.',
+  b12: 'DGE/ÖGE-Schätzwert: 4,0 µg pro Tag. Kommt fast nur in tierischen Lebensmitteln vor; bei veganer Ernährung ist ein Präparat nötig.',
+  fo: 'DGE/ÖGE: 300 µg Folat-Äquivalente pro Tag. Wer schwanger werden möchte, braucht zusätzlich 400 µg Folsäure als Präparat.',
 };
 
 // ---------- Rechnen mit Einträgen ----------
