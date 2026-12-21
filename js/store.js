@@ -180,6 +180,7 @@ export async function exportAll() {
     customFoods: await customFoods.all(),
     body: await body.all(),
     favs: [...loadFavs()],
+    supps: JSON.parse(localStorage.getItem('teller.supps') || '[]'),
     meals: out,
   };
 }
@@ -190,6 +191,7 @@ export async function importAll(data) {
   for (const f of data.customFoods || []) await customFoods.put(f);
   for (const e of data.body || []) if (e?.date) await body.put(e);
   if (Array.isArray(data.favs)) saveFavs(new Set([...loadFavs(), ...data.favs]));
+  if (Array.isArray(data.supps) && data.supps.length) localStorage.setItem('teller.supps', JSON.stringify(data.supps));
   let n = 0;
   for (const m of data.meals || []) {
     const copy = { ...m };

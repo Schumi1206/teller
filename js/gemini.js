@@ -204,6 +204,8 @@ Choose the nutrition source for each component in this order:
 2. source "product": a clearly identifiable branded packaged product (readable brand and product name). Put brand and product name into product_query (for example "Red Bull Energy Drink"), and the barcode digits into barcode only if you can read all of them; never guess digits. The app looks the product up in Open Food Facts.
 3. source "estimate": only when neither fits.
 
+For countable foods (pieces of fruit such as strawberries, eggs, cookies, dumplings, nuggets, sushi pieces, slices of bread) set count to the number of pieces you can see and amount to their TOTAL weight; set count to 0 for everything that is not counted in pieces (rice, sauce, soup, salad, a whole dish).
+
 Always fill per100 with your own best estimate per 100 g (or 100 ml), because the app falls back to it. Use "" for db_id, product_query and barcode when they do not apply. If the photo shows no food, set not_food to true and return no items. Keep each reason to one short German sentence.
 
 Database (id | name):
@@ -225,13 +227,14 @@ const SCHEMA = {
           db_id: { type: 'string', description: 'id from the database list if source is db, else empty' },
           product_query: { type: 'string', description: 'brand and product name if source is product, else empty' },
           barcode: { type: 'string', description: 'all barcode digits if completely readable, else empty' },
-          amount: { type: 'number', description: 'estimated amount shown in the photo' },
+          amount: { type: 'number', description: 'estimated TOTAL amount shown in the photo' },
+          count: { type: 'integer', description: 'number of visible pieces for countable foods, else 0' },
           unit: { type: 'string', enum: ['g', 'ml'] },
           per100: PER100,
           confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
           reason: { type: 'string', description: 'one short German sentence: what you saw and how you estimated the amount' },
         },
-        required: ['name', 'source', 'db_id', 'product_query', 'barcode', 'amount', 'unit', 'per100', 'confidence', 'reason'],
+        required: ['name', 'source', 'db_id', 'product_query', 'barcode', 'amount', 'count', 'unit', 'per100', 'confidence', 'reason'],
         additionalProperties: false,
       },
     },

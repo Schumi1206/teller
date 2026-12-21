@@ -95,6 +95,15 @@ Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Tageb
 aber nicht für eine App, die andere mit deinem Schlüssel nutzen. Gib das Gerät bzw. den Browser-Speicher
 nicht weiter; bei Verdacht den Schlüssel in der Console löschen. Das Ausgabenlimit begrenzt den möglichen Schaden.
 
+## Menge: Portionen oder Stück
+
+Jede Komponente lässt sich in **Portionen** (½, 1, 2 oder mit −/+ in halben Schritten, beliebige Zahl eintippbar)
+oder in **Stück** zählen (−/+ je ein Stück). Grundlage bleibt immer die Grammzahl.
+- Erkennt die KI zählbare Lebensmittel (z. B. 5 Erdbeeren), übernimmt sie Stückzahl und Gewicht pro Stück.
+- Beim Umschalten auf „Stück“ setzt die App ein typisches Stückgewicht ein (eigene **Schätzwerte**, z. B. Erdbeere
+  12 g, Ei 55 g, Apfel 150 g). Ist keins hinterlegt, gilt die aktuelle Menge als 1 Stück – praktisch, wenn man nur
+  ein Stück fotografiert und dann mit „+“ erhöht. Das Gewicht pro Stück ist änderbar.
+
 ## Open Food Facts
 
 Produktdaten (Markenprodukte, Barcodes) kommen aus der offenen Datenbank Open Food Facts (Lizenz ODbL).
@@ -155,6 +164,12 @@ Nährwertdatenbank; KI-Schätzungen und die meisten Open-Food-Facts-Produkte lie
 | Jod | 150 µg | 150 µg | Neufassung 2025 (vorher 200/180 µg) |
 | Vitamin B12 | 4,0 µg | 4,0 µg | Schätzwert |
 | Folat | 300 µg | 300 µg | Folat-Äquivalente |
+
+**Nahrungsergänzung** (Profil → „Nahrungsergänzung“): Präparate einmal mit Menge pro Tag oder pro Woche anlegen
+(Wochenpräparate werden auf 7 Tage verteilt). Ab dem Anlegetag zählen sie jeden Tag automatisch zu den
+Mikronährstoffen; einzelne Tage lassen sich auf „Heute“ abwählen. Dosisänderungen gelten ab dem Tag der Änderung,
+vergangene Tage behalten die alte Dosis. Omega-3 (EPA + DHA) und Vitamin K2 werden nur aus Präparaten summiert und
+ohne Balken angezeigt. Höchstmengen prüft die App nicht.
 
 „Divers/keine Angabe“: Mittel aus beiden Werten. Omega-3 und Vitamin K2 fehlen bewusst: Die Datenbank führt nur
 mehrfach ungesättigte Fettsäuren gesamt bzw. kein K2, und für K2 gibt es keinen eigenen Referenzwert (EFSA 2017).

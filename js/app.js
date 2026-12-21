@@ -17,6 +17,7 @@ import * as recognizer from './recognizer.js';
 import * as online from './online.js';
 import * as off from './off.js';
 import * as scanner from './scanner.js';
+import * as supps from './supplements.js';
 
 // ---------------------------------------------------------------- Zustand
 const state = {
@@ -174,6 +175,9 @@ async function renderToday() {
   const view = $('#view-today');
   const list = withMicros(await mealStore.byDate(state.date));
   const tot = dayTotals(list);
+  const suppList = supps.loadSupps().filter((x) => supps.scheduledOn(x, state.date));
+  const suppTot = supps.suppTotals(suppList, state.date);
+  for (const k of MICRO_KEYS) tot[k] += suppTot[k];
   const { targets: t } = targets();
   const energy = NUTRIENTS[0];
   const kcal = tot.k;
@@ -223,7 +227,8 @@ async function renderToday() {
       </div>
     </div>
     <details class="card micros" id="microsCard"${localStorage.getItem(MICRO_OPEN_KEY) === '1' ? ' open' : ''}>
-      <summary><h3 style="display:inline">Mikronährstoffe</h3> <span class="tiny muted">${microSummary(tot, t)}</span></summary>
+      <summary><h3 style="display:inline">Mikronährstoffe</h3> <span class="tiny muted">${microSummary(tot, t)}${suppList.length ? ` · 💊 ${suppList.filter((x) => supps.takenOn(x, state.date)).length}/${suppList.length}` : ''}</span></summary>
+      ${suppTodayHTML(suppList, suppTot)}
       <p class="tiny muted" style="margin:8px 0 12px">Mindestmengen nach DGE/ÖGE, angepasst an dein Profil – eigene Werte im Profil unter „Tagesziele“. Nur Lebensmittel aus der Datenbank liefern diese Werte; KI-Schätzungen und die meisten Online-Produkte nicht.</p>
       <div class="meters">
         ${MICROS.map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key))).join('')}
@@ -232,6 +237,24 @@ async function renderToday() {
     ${mealsHTML}
     <p class="foot">Alle Werte sind Schätzungen auf Basis von Standardrezepten und deiner Mengenangabe – keine medizinische Beratung.</p>
   `;
+}
+
+/** Nahrungsergänzung des Tages: abhakbar (Standard: genommen), plus Werte ohne eigenen Balken. */
+function suppTodayHTML(list, sum) {
+  if (!list.length) {
+    return `<p class="tiny muted" style="margin:8px 0 0">Nimmst du täglich Nahrungsergänzung (z. B. Omega-3, Vitamin D)? <button class="link-btn" data-action="goto-supp">Im Profil anlegen</button> – sie wird dann jeden Tag automatisch mitgezählt.</p>`;
+  }
+  const extras = supps.SUPP_EXTRAS.filter((x) => sum[x.key] > 0)
+    .map((x) => `<div class="tiny"><b>${esc(x.label)}: ${fmt(sum[x.key], x.unit)} ${x.unit}</b> <span class="muted">– ${esc(x.note)}</span></div>`).join('');
+  return `<div class="supp-today">
+    <div class="small" style="font-weight:600;margin:10px 0 6px">💊 Nahrungsergänzung ${state.date === localDate() ? 'heute' : 'an diesem Tag'}</div>
+    <div class="chips">${list.map((x) => {
+      const on = supps.takenOn(x, state.date);
+      return `<button class="chip supp-chip${on ? ' on' : ''}" role="checkbox" aria-checked="${on}" data-action="supp-toggle" data-id="${esc(x.id)}" title="${esc(supps.suppSummary(x, fmt))}">${on ? '✓' : '○'} ${esc(x.name)}</button>`;
+    }).join('')}</div>
+    <p class="tiny muted" style="margin:6px 0 0">Wird automatisch jeden Tag mitgezählt. Nicht genommen? Antippen zum Abwählen.</p>
+    ${extras ? `<div style="margin-top:8px">${extras}</div>` : ''}
+  </div>`;
 }
 
 function microSummary(tot, t) {
@@ -533,6 +556,8 @@ async function renderProfile() {
     <div class="progress" id="modelProgress" hidden style="margin-top:10px"><i></i></div>
   </div>
 
+  ${suppCardHTML()}
+
   <div class="card">
     <div class="row between"><h3 style="margin:0">Eigene Lebensmittel &amp; Produkte</h3><button class="btn small" data-action="custom-new">＋ Neu</button></div>
     <p class="tiny muted" style="margin:6px 0 8px">Selbst angelegt (z. B. von der Nährwerttabelle der Verpackung) oder online in Open Food Facts gefunden.</p>
@@ -578,10 +603,11 @@ async function render() {
   else await renderProfile();
 }
 
-function setTab(tab) {
+async function setTab(tab, scrollId) {
   state.tab = tab;
   window.scrollTo({ top: 0 });
-  render();
+  await render();
+  if (scrollId) document.getElementById(scrollId)?.scrollIntoView({ block: 'start' });
 }
 
 // ---------------------------------------------------------------- Entwurf (Mahlzeit)
@@ -603,6 +629,34 @@ function newDraft(extra = {}) {
     note: '',
     ...extra,
   };
+}
+
+// ---------- Menge: Portionen oder Stück
+// Typische Stückgewichte (essbarer Anteil). SCHÄTZWERTE, eigene Annahmen aus Küchentabellen –
+// nur Startwert, im Editor änderbar. Erste passende Regel gewinnt (Regex auf den Datenbank-Namen).
+const PIECE_WEIGHTS = [
+  [/^Erdbeere/, 12], [/^Himbeere/, 4], [/^Heidelbeere|^Blaubeere/, 1], [/^Kirsche/, 7], [/^Weintraube|^Traube/, 6],
+  [/^Apfel/, 150], [/^Birne/, 160], [/^Banane/, 120], [/^Orange/, 150], [/^Mandarine|^Clementine/, 60],
+  [/^Kiwi/, 70], [/^Pflaume|^Zwetschge/, 35], [/^Aprikose/, 40], [/^Pfirsich|^Nektarine/, 130], [/^Dattel/, 8],
+  [/^Feige, getrocknet/, 20], [/^Feige/, 50],
+  [/^Cherrytomate|^Cocktailtomate/, 15], [/^Tomate/, 100], [/^Kartoffel/, 100], [/^Karotte|^Rüebli/, 70],
+  [/^Hühnerei|Ei, gekocht|Spiegelei/, 55], [/^Walnuss/, 5], [/^Haselnuss/, 1.5], [/^Mandel/, 1.2], [/^Cashew/, 1.5],
+  [/^Gipfeli|^Croissant/, 45], [/^Semmeli|^Weggli|^Bürli|^Mütschli/, 50], [/Brezel|^Laugenbrezel/, 80],
+  [/^Wienerli|^Frankfurter/, 50], [/^Cervelat/, 100], [/Knödel|Knöpfli/, 80], [/^Falafel/, 20],
+  [/Chicken Nuggets|Poulet-Nuggets/, 18], [/^Sushi/, 30], [/^Praline/, 12], [/^Guetzli|Keks/, 8],
+  [/^Lebkuchen/, 30], [/^Muffin/, 80], [/^Berliner|^Krapfen/, 70],
+];
+function pieceGuess(name) {
+  for (const [re, g] of PIECE_WEIGHTS) if (re.test(name || '')) return g;
+  return null;
+}
+const qtyRound = (v) => Math.round(v * 10) / 10;
+/** Anzahl im aktuellen Modus: Stück oder Portionen (beides aus den Gramm abgeleitet). */
+function qtyOf(it) {
+  return it.mode === 'piece' && it.piece > 0 ? it.amount / it.piece : it.amount / (it.portion || 100);
+}
+function qtyText(v) {
+  return qtyRound(v).toLocaleString('de-AT', { maximumFractionDigits: 1 });
 }
 
 function itemFromFood(food, amount) {
@@ -706,6 +760,8 @@ async function resolveAIItems(r) {
     let food = null;
     if (x.source === 'db') food = online.dbFood(x.db_id);
     if (!food && x.source === 'product' && r.products.has(String(x.product_code))) food = await saveOffProduct(r.products.get(String(x.product_code)));
+    const count = Math.round(Number(x.count) || 0);
+    if (count >= 1 && count <= 200) Object.assign(meta, { mode: 'piece', piece: Math.round((amount / count) * 10) / 10 });
     if (food) {
       out.push({ ...itemFromFood(food, amount), ...meta });
       continue;
@@ -863,7 +919,6 @@ function itemHTML(it, idx) {
   const food = getFood(it.foodId);
   const variants = food ? variantsOf(food) : [];
   const maxAmt = Math.max(it.portion * 3, it.amount * 1.5, 50);
-  const chipsFactors = [0.5, 1, 1.5, 2];
   return `<div class="item" data-idx="${idx}">
     <div class="item-head">
       <div class="grow"><div class="item-name">${esc(shortName(it.name))}${it.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${it.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}${it.src === 'OFF' ? '<span class="tag">PRODUKT</span>' : ''}${it.src === 'KI' ? '<span class="tag">KI-SCHÄTZUNG</span>' : ''}</div>
@@ -878,12 +933,36 @@ function itemHTML(it, idx) {
       <span class="small muted">${esc(it.unit)}</span>
       <input type="range" min="0" max="${Math.round(maxAmt)}" step="5" value="${it.amount}" data-action="amount" data-idx="${idx}" aria-label="Menge">
     </div>
-    <div class="chips">${chipsFactors.map((f) => `<button class="chip ${Math.abs(it.amount - it.portion * f) < 1 ? 'on' : ''}" data-action="portion" data-idx="${idx}" data-f="${f}">${f === 0.5 ? '½' : f === 1.5 ? '1½' : f}× Portion</button>`).join('')}</div>
+    ${qtyHTML(it, idx)}
     <div class="item-nutr">
       <span><b>${fmt(n.k, 'kcal')}</b>kcal</span><span><b>${fmt(n.pr, 'g')} g</b>Protein</span><span><b>${fmt(n.f, 'g')} g</b>Fett</span><span><b>${fmt(n.ch, 'g')} g</b>KH</span>
     </div>
     ${variants.length ? `<select data-action="variant" data-idx="${idx}" aria-label="Variante wählen"><option value="">Variante wählen…</option>${variants.map((v) => `<option value="${v.id}">${esc(v.n)}</option>`).join('')}</select>` : ''}
     ${food?.items ? `<button class="btn small" data-action="split" data-idx="${idx}">In Zutaten aufteilen (anpassen)</button>` : ''}
+  </div>`;
+}
+
+function qtyHTML(it, idx) {
+  const piece = it.mode === 'piece' && it.piece > 0;
+  const q = qtyOf(it);
+  const unitWord = piece ? 'Stück' : qtyRound(q) === 1 || qtyRound(q) === 0.5 ? 'Portion' : 'Portionen';
+  const chips = piece ? '' : `<div class="chips" style="margin-top:8px">${[0.5, 1, 2].map((f) => `<button class="chip ${Math.abs(it.amount - it.portion * f) < 1 ? 'on' : ''}" data-action="portion" data-idx="${idx}" data-f="${f}">${f === 0.5 ? '½ Portion' : f === 1 ? '1 Portion' : '2 Portionen'}</button>`).join('')}</div>`;
+  return `<div class="qty" data-idx="${idx}">
+    <div class="row between" style="gap:8px;flex-wrap:wrap">
+      <div class="seg seg-sm" role="radiogroup" aria-label="Zählen in">
+        <button type="button" role="radio" aria-checked="${!piece}" class="${piece ? '' : 'on'}" data-action="qty-mode" data-idx="${idx}" data-mode="portion">Portionen</button>
+        <button type="button" role="radio" aria-checked="${piece}" class="${piece ? 'on' : ''}" data-action="qty-mode" data-idx="${idx}" data-mode="piece">Stück</button>
+      </div>
+      <div class="stepper">
+        <button type="button" class="step-btn" data-action="qty-step" data-idx="${idx}" data-d="-1" aria-label="${piece ? 'Ein Stück weniger' : 'Halbe Portion weniger'}">−</button>
+        <input type="text" inputmode="decimal" value="${qtyText(q)}" data-action="qty" data-idx="${idx}" aria-label="Anzahl ${unitWord}">
+        <button type="button" class="step-btn" data-action="qty-step" data-idx="${idx}" data-d="1" aria-label="${piece ? 'Ein Stück mehr' : 'Halbe Portion mehr'}">+</button>
+        <span class="small muted qty-unit">${unitWord}</span>
+      </div>
+    </div>
+    ${piece
+      ? `<div class="row small muted" style="margin-top:8px;gap:6px">1 Stück ≈ <input type="text" inputmode="decimal" class="piece-g" value="${qtyText(it.piece)}" data-action="piece-g" data-idx="${idx}" aria-label="Gewicht pro Stück"> ${esc(it.unit)} <span class="tiny piece-src">${it.pieceSrc === 'guess' ? '(Schätzwert)' : it.ai ? '(aus dem Foto geschätzt)' : '(änderbar)'}</span></div>`
+      : `<div class="tiny muted" style="margin-top:6px">1 Portion = ${fmt(it.portion, 'g')} ${esc(it.unit)}${it.src === 'KI' ? ' (Menge aus dem Foto)' : ' (Standardportion, Schätzwert)'}</div>${chips}`}
   </div>`;
 }
 
@@ -970,7 +1049,11 @@ function updateItemDisplay(idx) {
   el.querySelectorAll('[data-action="amount"]').forEach((inp) => {
     if (document.activeElement !== inp) inp.value = it.amount;
   });
-  el.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', Math.abs(it.amount - it.portion * Number(c.dataset.f)) < 1));
+  el.querySelectorAll('.chip[data-f]').forEach((c) => c.classList.toggle('on', Math.abs(it.amount - it.portion * Number(c.dataset.f)) < 1));
+  const qi = el.querySelector('[data-action="qty"]');
+  if (qi && document.activeElement !== qi) qi.value = qtyText(qtyOf(it));
+  const qu = el.querySelector('.qty-unit');
+  if (qu && it.mode !== 'piece') qu.textContent = [0.5, 1].includes(qtyRound(qtyOf(it))) ? 'Portion' : 'Portionen';
   const tot = mealTotals(d);
   const sums = document.querySelectorAll('.sum-grid b');
   sums[0].textContent = fmt(tot.k, 'kcal');
@@ -1192,6 +1275,59 @@ function renderPickerResults(q) {
     <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
 }
 
+// ---------------------------------------------------------------- Nahrungsergänzung
+function suppCardHTML() {
+  const list = supps.loadSupps().filter((x) => !x.until);
+  const ed = state.suppEdit;
+  const form = ed ? `<form id="suppForm" class="supp-form">
+      <div class="field"><label for="sName">Name</label><input id="sName" name="name" type="text" required maxlength="60" placeholder="z. B. Omega-3 Kapseln" value="${esc(ed.name || '')}"></div>
+      <div class="field"><span class="lbl">Einnahme</span>${segHTML('suppper', [{ value: 'day', label: 'Täglich' }, { value: 'week', label: 'Wöchentlich' }], ed.per || 'day')}<input type="hidden" name="per" value="${ed.per || 'day'}"></div>
+      <p class="tiny muted" style="margin:4px 0 6px">Gesamtmenge ${ed.per === 'week' ? 'pro Woche (wird auf 7 Tage verteilt)' : 'pro Tag'} laut Packung – z. B. 2 Kapseln à 250 mg EPA+DHA = 500 mg. Nur ausfüllen, was enthalten ist.</p>
+      <table class="targets"><tbody>
+        ${supps.SUPP_FIELDS.map((f) => `<tr><td><label for="s_${f.key}">${esc(f.label)}</label>${f.hint ? `<br><span class="tiny muted">${esc(f.hint)}</span>` : ''}</td>
+          <td class="num"><input id="s_${f.key}" name="${f.key}" type="number" inputmode="decimal" step="any" min="0" value="${ed.amounts?.[f.key] ?? ''}"> ${f.unit}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn primary" type="submit">Speichern</button><button class="btn" type="button" data-action="supp-cancel">Abbrechen</button>
+        ${ed.id ? `<button class="btn danger" type="button" data-action="supp-delete" data-id="${esc(ed.id)}" style="margin-left:auto">Entfernen</button>` : ''}</div>
+    </form>` : '';
+  return `<div class="card" id="suppCard">
+    <div class="row between"><h3 style="margin:0">Nahrungsergänzung</h3>${ed ? '' : '<button class="btn small" data-action="supp-new">＋ Neu</button>'}</div>
+    <p class="tiny muted" style="margin:6px 0 8px">Einmal anlegen – wird ab dann jeden Tag bei den Mikronährstoffen mitgezählt, ohne Foto oder Eintrag. Einzelne Tage kannst du auf „Heute“ abwählen.</p>
+    ${form || (list.length ? list.map((x) => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--hair)"><span class="small"><b>${esc(x.name)}</b><br><span class="tiny muted">${esc(supps.suppSummary(x, fmt))}</span></span><button class="btn small" data-action="supp-edit" data-id="${esc(x.id)}">Bearbeiten</button></div>`).join('') : '<p class="small muted" style="margin:0">Noch keine.</p>')}
+    ${ed ? '' : '<p class="tiny muted" style="margin:8px 0 0">Hinweis: Die App prüft keine Höchstmengen. Hochdosierte Präparate (v. a. Vitamin D, Zink, Jod, Eisen) bitte ärztlich abklären.</p>'}
+  </div>`;
+}
+
+function submitSuppForm(form) {
+  const fd = new FormData(form);
+  const name = String(fd.get('name') || '').trim();
+  if (!name) return toast('Bitte einen Namen eingeben.');
+  const amounts = {};
+  for (const k of supps.SUPP_KEYS) {
+    const v = Number(String(fd.get(k) ?? '').replace(',', '.'));
+    if (Number.isFinite(v) && v > 0) amounts[k] = Math.round(v * 100) / 100;
+  }
+  if (!Object.keys(amounts).length) return toast('Bitte mindestens einen Inhaltsstoff mit Menge angeben.');
+  const per = fd.get('per') === 'week' ? 'week' : 'day';
+  const today = localDate();
+  const list = supps.loadSupps();
+  const old = state.suppEdit?.id ? list.find((x) => x.id === state.suppEdit.id) : null;
+  if (old) {
+    const changed = old.per !== per || JSON.stringify(old.amounts) !== JSON.stringify(amounts);
+    if (changed && old.from < today) {
+      // Vergangene Tage behalten die alte Dosis: alten Eintrag beenden, neuen ab heute anlegen
+      old.until = today;
+      list.push({ id: uid(), name, per, amounts, from: today, skip: (old.skip || []).filter((d) => d >= today) });
+    } else Object.assign(old, { name, per, amounts });
+  } else {
+    list.push({ id: uid(), name, per, amounts, from: today, skip: [] });
+  }
+  supps.saveSupps(list);
+  state.suppEdit = null;
+  render();
+  toast(old ? 'Gespeichert' : `${name} wird ab heute automatisch mitgezählt`);
+}
+
 // ---------------------------------------------------------------- Eigene Lebensmittel
 function customFormHTML(f = {}) {
   const fields = [
@@ -1350,6 +1486,37 @@ document.addEventListener('click', async (ev) => {
       return toast(`${c.label} ergänzt`, 1500);
     }
     case 'item-remove': d.items.splice(Number(el.dataset.idx), 1); return renderSheet();
+    case 'qty-mode': {
+      const it = d.items[Number(el.dataset.idx)];
+      if (el.dataset.mode === 'piece') {
+        if (!(it.piece > 0)) {
+          const g = pieceGuess(it.name);
+          // ohne bekanntes Stückgewicht: aktuelle Menge = 1 Stück (z. B. eine fotografierte Erdbeere)
+          it.piece = g ?? it.amount;
+          it.pieceSrc = g ? 'guess' : 'amount';
+          if (g) it.amount = Math.round(g * Math.max(1, Math.round(it.amount / g)));
+        }
+        it.mode = 'piece';
+      } else it.mode = 'portion';
+      return renderSheet();
+    }
+    case 'qty-step': {
+      const idx = Number(el.dataset.idx);
+      const it = d.items[idx];
+      const dir = Number(el.dataset.d);
+      if (it.mode === 'piece' && it.piece > 0) {
+        const q = qtyOf(it);
+        let n = dir > 0 ? Math.floor(q + 1e-6) + 1 : Math.ceil(q - 1e-6) - 1;
+        if (n < 1) n = dir > 0 ? 1 : 0.5;
+        it.amount = Math.round(it.piece * n * 10) / 10;
+      } else {
+        const q = qtyOf(it);
+        let n = dir > 0 ? Math.floor(q * 2 + 1e-6) / 2 + 0.5 : Math.ceil(q * 2 - 1e-6) / 2 - 0.5;
+        if (n < 0.5) n = dir > 0 ? 0.5 : 0.25;
+        it.amount = Math.round(it.portion * n);
+      }
+      return updateItemDisplay(idx);
+    }
     case 'portion': {
       const it = d.items[Number(el.dataset.idx)];
       it.amount = Math.round(it.portion * Number(el.dataset.f));
@@ -1383,6 +1550,14 @@ document.addEventListener('click', async (ev) => {
         await render();
         if (el.dataset.value === 'claude') toast('Achtung: Claude ist kostenpflichtig (Abrechnung über dein Guthaben).', 4000);
         return;
+      }
+      if (el.dataset.name === 'suppper' && state.suppEdit) {
+        // eingegebene Werte behalten, dann neu zeichnen
+        const fd = new FormData($('#suppForm'));
+        state.suppEdit.name = String(fd.get('name') || '');
+        state.suppEdit.amounts = Object.fromEntries(supps.SUPP_KEYS.map((k) => [k, fd.get(k)]).filter(([, v]) => v !== '' && v !== null));
+        state.suppEdit.per = el.dataset.value;
+        return render();
       }
       if (el.dataset.name === 'sex') {
         state.profile.sex = el.dataset.value;
@@ -1495,6 +1670,37 @@ document.addEventListener('click', async (ev) => {
       closeCustomForm();
       return render();
     }
+    case 'goto-supp': return setTab('profile', 'suppCard');
+    case 'supp-new': state.suppEdit = { per: 'day', amounts: {} }; return render();
+    case 'supp-edit': {
+      const x = supps.loadSupps().find((y) => y.id === el.dataset.id);
+      if (x) state.suppEdit = JSON.parse(JSON.stringify(x));
+      return render();
+    }
+    case 'supp-cancel': state.suppEdit = null; return render();
+    case 'supp-delete': {
+      const today = localDate();
+      let list = supps.loadSupps();
+      const x = list.find((y) => y.id === el.dataset.id);
+      if (!x || !confirm(`„${x.name}“ entfernen? Vergangene Tage behalten die Werte.`)) return;
+      if (!x.from || x.from >= today) list = list.filter((y) => y !== x);
+      else x.until = today;
+      supps.saveSupps(list);
+      state.suppEdit = null;
+      render();
+      return toast('Entfernt');
+    }
+    case 'supp-toggle': {
+      const list = supps.loadSupps();
+      const x = list.find((y) => y.id === el.dataset.id);
+      if (!x) return;
+      const skip = new Set(x.skip || []);
+      if (skip.has(state.date)) skip.delete(state.date);
+      else skip.add(state.date);
+      x.skip = [...skip].sort();
+      supps.saveSupps(list);
+      return render();
+    }
     case 'weigh-later':
       localStorage.setItem(WEIGH_SNOOZE_KEY, localDate());
       return render();
@@ -1552,6 +1758,23 @@ document.addEventListener('input', (ev) => {
     d.title = el.value;
     d.titleFromAI = false;
     return;
+  }
+  if ((el.dataset.action === 'qty' || el.dataset.action === 'piece-g') && d) {
+    const idx = Number(el.dataset.idx);
+    const it = d.items[idx];
+    const v = Number(String(el.value).replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0) return;
+    if (el.dataset.action === 'piece-g') {
+      const n = qtyOf(it);
+      it.piece = v;
+      it.pieceSrc = 'user';
+      const lbl = el.parentElement.querySelector('.piece-src');
+      if (lbl) lbl.textContent = '(änderbar)';
+      it.amount = Math.round(v * n * 10) / 10;
+    } else {
+      it.amount = Math.round((it.mode === 'piece' && it.piece > 0 ? it.piece : it.portion) * v * 10) / 10;
+    }
+    return updateItemDisplay(idx);
   }
   if (el.dataset.action === 'amount' && d) {
     const idx = Number(el.dataset.idx);
@@ -1673,6 +1896,10 @@ document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'customForm') {
     ev.preventDefault();
     submitCustomForm(ev.target);
+  }
+  if (ev.target.id === 'suppForm') {
+    ev.preventDefault();
+    submitSuppForm(ev.target);
   }
   if (ev.target.id === 'bodyForm' || ev.target.id === 'weighForm') {
     ev.preventDefault();

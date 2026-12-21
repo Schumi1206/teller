@@ -183,6 +183,8 @@ For the nutrition values, prefer an entry of the app's local database (Swiss Foo
 
 If a branded packaged product is clearly identifiable (readable brand and product name, or barcode digits you can read completely), call lookup_product to get the label values from Open Food Facts, and use a result only if it clearly is the same product. Never guess barcode digits.
 
+For countable foods (pieces of fruit such as strawberries, eggs, cookies, dumplings, nuggets, sushi pieces, slices of bread) set count to the number of pieces you can see and amount to their TOTAL weight; set count to 0 for everything that is not counted in pieces (rice, sauce, soup, salad, a whole dish).
+
 Use source "estimate" only when neither fits. Always fill per100 with your own best estimate, because the app falls back to it. If the photo shows no food, set not_food to true and return no items. Keep each reason to one short sentence.`;
 
 const TOOLS = [
@@ -247,13 +249,14 @@ const RESULT_SCHEMA = {
           source: { type: 'string', enum: ['db', 'product', 'estimate'] },
           db_id: { type: 'string', description: 'id from search_food_db if source is db, else empty' },
           product_code: { type: 'string', description: 'code from lookup_product if source is product, else empty' },
-          amount: { type: 'number', description: 'estimated amount shown in the photo' },
+          amount: { type: 'number', description: 'estimated TOTAL amount shown in the photo' },
+          count: { type: 'integer', description: 'number of visible pieces for countable foods, else 0' },
           unit: { type: 'string', enum: ['g', 'ml'] },
           per100: PER100,
           confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
           reason: { type: 'string', description: 'one short German sentence: what you saw and how you estimated the amount' },
         },
-        required: ['name', 'source', 'db_id', 'product_code', 'amount', 'unit', 'per100', 'confidence', 'reason'],
+        required: ['name', 'source', 'db_id', 'product_code', 'amount', 'count', 'unit', 'per100', 'confidence', 'reason'],
         additionalProperties: false,
       },
     },
