@@ -1,5 +1,8 @@
-// Online-Fotoanalyse mit Claude (Anthropic) – mit eigenem API-Schlüssel, direkt aus dem Browser.
+// Online-Fotoanalyse – Einstellungen und Auswahl des Dienstes:
+//  - Google Gemini (Standard): kostenlos über das Gratis-Kontingent, siehe gemini.js
+//  - Claude (Anthropic): kostenpflichtig, nur wenn ausdrücklich gewählt (dieser Teil hier)
 //
+// Claude – mit eigenem API-Schlüssel, direkt aus dem Browser.
 // Ablauf (ein kurzer Werkzeug-Dialog, meist 2 Anfragen):
 //  1. Foto + Anweisung an Claude. Claude erkennt die Komponenten und schätzt die Mengen.
 //  2. Claude ruft dafür zwei Werkzeuge auf, die HIER im Browser laufen:
@@ -14,6 +17,7 @@ import { searchFoods, getFood } from './foods.js';
 import * as off from './off.js';
 
 const SDK_URL = new URL('./vendor/anthropic-sdk.mjs', import.meta.url).href;
+const GEMINI_URL = new URL('./gemini.js', import.meta.url).href;
 const SETTINGS_KEY = 'teller.ai';
 const MAX_EDGE = 1280; // ⌈1280/28⌉·⌈960/28⌉ ≈ 1.600 Bild-Tokens bei 4:3
 const MAX_TURNS = 4;
@@ -35,25 +39,47 @@ export const MODELS = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', hint: 'am günstigsten, unter 1 Cent pro Foto', fallback: false },
 ];
 
+export const PROVIDERS = {
+  gemini: { label: 'Google Gemini', free: true },
+  claude: { label: 'Claude', free: false },
+};
+
 // ---------------------------------------------------------------- Einstellungen
+// key/model: Claude · gkey/gmodel/gmodels/gworking: Gemini · provider: gewählter Dienst
+const DEFAULTS = { provider: 'gemini', key: '', model: MODELS[0].id, gkey: '', gmodel: 'auto', gmodels: [], gworking: '', mode: 'online', spent: {} };
 export function loadSettings() {
   try {
-    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return { key: '', model: MODELS[0].id, mode: 'online', spent: {}, ...s };
+    const s = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    if (!PROVIDERS[s.provider]) s.provider = 'gemini';
+    return s;
   } catch {
-    return { key: '', model: MODELS[0].id, mode: 'online', spent: {} };
+    return { ...DEFAULTS };
   }
 }
 export function saveSettings(s) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
 }
+/** Schlüssel des gewählten Dienstes */
+export function activeKey(s = loadSettings()) {
+  return s.provider === 'claude' ? s.key : s.gkey;
+}
 export function hasKey() {
-  return !!loadSettings().key;
+  return !!activeKey();
+}
+export function isFree(s = loadSettings()) {
+  return PROVIDERS[s.provider].free;
+}
+/** Anzeigename des aktiven Dienstes bzw. Modells */
+export function activeLabel(s = loadSettings()) {
+  if (s.provider === 'claude') return modelInfo(s.model).label;
+  const m = s.gmodel !== 'auto' ? s.gmodel : s.gworking;
+  const found = (s.gmodels || []).find((x) => x.id === m);
+  return found ? found.label : 'Google Gemini';
 }
 /** Online-Analyse verwenden? (Schlüssel vorhanden, Modus online, Netz da) */
 export function useOnline() {
   const s = loadSettings();
-  return !!s.key && s.mode === 'online' && navigator.onLine !== false;
+  return !!activeKey(s) && s.mode === 'online' && navigator.onLine !== false;
 }
 export function monthKey(d = new Date()) {
   return d.toISOString().slice(0, 7);
@@ -84,15 +110,28 @@ async function client(key) {
   return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2, timeout: 120000 });
 }
 
-/** Schlüssel prüfen ohne Kosten (Models-API wird nicht nach Tokens abgerechnet). */
-export async function testKey(key) {
-  const c = await client(key);
-  const m = await c.models.retrieve(loadSettings().model);
-  return m?.id || true;
+/**
+ * Schlüssel des gewählten Dienstes prüfen.
+ * Claude: Models-API (wird nicht nach Tokens abgerechnet). Gemini: Modellliste + eine winzige Anfrage
+ * im Gratis-Kontingent (zeigt, ob das Konto ein Gratis-Kontingent hat).
+ * @returns { label }
+ */
+export async function testKey() {
+  const s = loadSettings();
+  if (s.provider === 'gemini') {
+    const g = await import(GEMINI_URL);
+    const r = await g.testKey(s.gkey, { model: s.gmodel });
+    saveSettings({ ...loadSettings(), gmodels: r.models, gworking: r.working });
+    return { label: r.label };
+  }
+  const c = await client(s.key);
+  const m = await c.models.retrieve(s.model);
+  return { label: modelInfo(m?.id || s.model).label };
 }
 
-/** Fehler in eine verständliche Meldung übersetzen (typisierte SDK-Fehlerklassen). */
+/** Fehler in eine verständliche Meldung übersetzen (typisierte Fehlerklassen). */
 export async function explainError(e) {
+  if (e?.name === 'GeminiError') return (await import(GEMINI_URL)).explainError(e);
   const { Anthropic } = await loadSDK().catch(() => ({ Anthropic: null }));
   if (!Anthropic) return String(e?.message || e);
   if (e instanceof Anthropic.APIUserAbortError) return 'Abgebrochen.';
@@ -183,7 +222,7 @@ const TOOLS = [
   },
 ];
 
-const PER100 = {
+export const PER100 = {
   type: 'object',
   description: 'your own best estimate per 100 g (or 100 ml)',
   properties: {
@@ -278,12 +317,29 @@ function usageCost(usage, modelId) {
 }
 
 /**
- * Analysiert ein Foto.
+ * Analysiert ein Foto mit dem gewählten Dienst.
  * @param src ImageBitmap oder Blob
  * @param opts { hint, signal, onStatus(text) }
- * @returns { dish, notFood, notes, items:[roh], products: Map, model, ms, costUSD, tokens }
+ * @returns { dish, notFood, notes, items:[roh], products: Map, model, modelLabel, ms, costUSD, free, tokens }
  */
-export async function analyzePhoto(src, { hint = '', signal, onStatus } = {}) {
+export async function analyzePhoto(src, opts = {}) {
+  const s = loadSettings();
+  if (s.provider === 'gemini') {
+    const g = await import(GEMINI_URL);
+    return g.analyzePhoto(src, {
+      ...opts,
+      key: s.gkey,
+      model: s.gmodel,
+      models: s.gmodels || [],
+      preferred: s.gworking,
+      onModels: (list) => saveSettings({ ...loadSettings(), gmodels: list }),
+      onWorking: (id) => saveSettings({ ...loadSettings(), gworking: id }),
+    });
+  }
+  return analyzeClaude(src, opts);
+}
+
+async function analyzeClaude(src, { hint = '', signal, onStatus } = {}) {
   const t0 = performance.now();
   const s = loadSettings();
   if (!s.key) throw new Error('Kein API-Schlüssel hinterlegt (Profil → Bilderkennung).');
@@ -383,6 +439,7 @@ export async function analyzePhoto(src, { hint = '', signal, onStatus } = {}) {
     modelLabel: (MODELS.find((x) => x.id === served) || { label: served }).label,
     ms: Math.round(performance.now() - t0),
     costUSD: costKnown ? cost : null,
+    free: false,
     tokens,
   };
 }

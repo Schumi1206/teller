@@ -1,7 +1,7 @@
 // Service Worker: App offline verfügbar machen.
 // App-Shell wird beim Installieren gecacht; alles Weitere (ONNX-Laufzeit,
 // Erkennungs-Daten) beim ersten Abruf. Das Modell selbst cacht recognizer.js.
-const VERSION = 'teller-v6';
+const VERSION = 'teller-v7';
 const SHELL = [
   './',
   'index.html',
@@ -14,6 +14,7 @@ const SHELL = [
   'js/body.js',
   'js/chart.js',
   'js/online.js',
+  'js/gemini.js',
   'js/off.js',
   'js/vendor/anthropic-sdk.mjs',
   'data/foods.json',

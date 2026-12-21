@@ -26,7 +26,7 @@ const state = {
   openNotes: new Set(),
   draft: null,
   recog: { status: 'idle', progress: 0, text: '', result: null, error: null },
-  ai: { status: 'idle' }, // Online-Analyse (Claude)
+  ai: { status: 'idle' }, // Online-Analyse (Gemini oder Claude)
   off: { status: 'idle', q: '', results: [] }, // Online-Produktsuche (Open Food Facts)
   pickerCb: null,
   photoURLs: new Map(),
@@ -354,7 +354,9 @@ async function renderProfile() {
   const cached = await recognizer.modelCached();
   const customs = allFoods().filter((f) => f.src === 'EIGEN' || f.src === 'OFF');
   const ai = online.loadSettings();
-  const aiMode = ai.key ? ai.mode : 'offline';
+  const aiKey = online.activeKey(ai);
+  const aiMode = aiKey ? ai.mode : 'offline';
+  const isGemini = ai.provider === 'gemini';
   const meta = foodsMeta();
 
   view.innerHTML = `
@@ -399,15 +401,34 @@ async function renderProfile() {
   <div class="card" id="aiCard">
     <h3>Bilderkennung</h3>
     <div class="field full"><span class="lbl">Fotos auswerten</span>
-      ${segHTML('aimode', [{ value: 'online', label: 'Online (Claude)' }, { value: 'offline', label: 'Offline (Gerät)' }], aiMode)}</div>
+      ${segHTML('aimode', [{ value: 'online', label: 'Online' }, { value: 'offline', label: 'Offline (Gerät)' }], aiMode)}</div>
     <p class="small muted" style="margin:10px 0">${aiMode === 'online'
-      ? `Aktiv: <b>Online</b>. ${esc(online.modelInfo(ai.model).label)} erkennt die Komponenten, schätzt die Mengen und nimmt die Nährwerte aus der Schweizer Nährwertdatenbank bzw. bei Markenprodukten aus Open Food Facts. Ohne Internet nutzt die App automatisch die Offline-Erkennung.`
-      : `Aktiv: <b>Offline</b>. Die Erkennung läuft auf dem Gerät (ungenauer, nur Vorschläge, keine Mengen). Für die genauere Online-Analyse unten einen API-Schlüssel speichern.`}</p>
+      ? `Aktiv: <b>Online mit ${esc(online.activeLabel(ai))}</b>${isGemini ? ' (kostenlos)' : ' (<b>kostenpflichtig</b>)'}. Erkennt die Komponenten, schätzt die Mengen und nimmt die Nährwerte aus der Schweizer Nährwertdatenbank bzw. bei Markenprodukten aus Open Food Facts. Ohne Internet nutzt die App automatisch die Offline-Erkennung.`
+      : `Aktiv: <b>Offline</b>. Die Erkennung läuft auf dem Gerät (ungenauer, nur Vorschläge, keine Mengen). Für die genauere Online-Analyse unten einen kostenlosen Gemini-Schlüssel speichern.`}</p>
 
-    <h4 class="sub-h">Online-Analyse mit Claude</h4>
-    <div class="field full"><label for="aiKey">API-Schlüssel (Anthropic)</label>
-      <div class="row"><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${ai.key ? `gespeichert (endet auf …${esc(ai.key.slice(-4))})` : 'sk-ant-…'}"><button class="btn small" data-action="ai-key-save">Speichern</button></div>
-      ${ai.key ? '<div class="chips" style="margin-top:6px"><button class="btn small" data-action="ai-key-test">Schlüssel testen</button><button class="btn small danger" data-action="ai-key-delete">Schlüssel entfernen</button></div>' : ''}</div>
+    <h4 class="sub-h">Online-Analyse</h4>
+    <div class="field full"><span class="lbl">Dienst</span>
+      ${segHTML('aiprov', [{ value: 'gemini', label: 'Google Gemini – kostenlos' }, { value: 'claude', label: 'Claude – kostenpflichtig' }], ai.provider)}</div>
+    <div class="field full" style="margin-top:10px"><label for="aiKey">API-Schlüssel (${isGemini ? 'Google AI Studio' : 'Anthropic'})</label>
+      <div class="row"><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${aiKey ? `gespeichert (endet auf …${esc(aiKey.slice(-4))})` : isGemini ? 'AIza…' : 'sk-ant-…'}"><button class="btn small" data-action="ai-key-save">Speichern</button></div>
+      ${aiKey ? '<div class="chips" style="margin-top:6px"><button class="btn small" data-action="ai-key-test">Schlüssel testen</button><button class="btn small danger" data-action="ai-key-delete">Schlüssel entfernen</button></div>' : ''}</div>
+    ${isGemini ? `
+    <div class="field full" style="margin-top:10px"><label for="aiModel">Modell</label>
+      <select id="aiModel" data-action="ai-model"><option value="auto" ${ai.gmodel === 'auto' ? 'selected' : ''}>Automatisch (empfohlen)${ai.gmodel === 'auto' && ai.gworking ? ` – zuletzt ${esc((ai.gmodels.find((m) => m.id === ai.gworking) || { label: ai.gworking }).label)}` : ''}</option>${(ai.gmodels || []).map((m) => `<option value="${esc(m.id)}" ${m.id === ai.gmodel ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
+      <span class="tiny muted">„Automatisch“ nimmt das beste Flash-Modell und weicht auf ein anderes aus, wenn dessen Gratis-Kontingent aufgebraucht ist. Die Liste füllt sich beim Testen des Schlüssels.</span></div>
+    <div class="notice" style="margin-top:10px"><b>Kostenlos:</b> Ohne verknüpftes Abrechnungskonto (Billing) gibt es bei Google nur das Gratis-Kontingent – es kann also nichts verrechnet werden. Ist das Kontingent aufgebraucht, lehnt Google weitere Anfragen ab; dann hilft die Offline-Erkennung oder die Suche. Wie viele Fotos pro Tag gratis sind, legt Google fest und zeigt es in AI Studio an.</div>
+    <details style="margin-top:8px"><summary class="small">So bekommst du einen kostenlosen Schlüssel</summary>
+      <ol class="small muted" style="padding-left:20px;margin:6px 0">
+        <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a> mit deinem Google-Konto öffnen und den Bedingungen zustimmen.</li>
+        <li>„API-Schlüssel erstellen“ (Create API key) wählen, kopieren und oben einfügen.</li>
+        <li><b>Kein</b> Abrechnungskonto einrichten und kein Guthaben kaufen – dann bleibt es kostenlos.</li>
+        <li>„Speichern“ tippen: Die App prüft den Schlüssel und ob dein Konto ein Gratis-Kontingent hat (das entscheidet Google automatisch).</li>
+      </ol></details>
+    <details><summary class="small">Datenschutz &amp; Sicherheit</summary>
+      <p class="small muted">Bei der Online-Analyse gehen das Foto (verkleinert auf höchstens 1280 Pixel), dein optionaler Hinweis und die Namensliste der Nährwertdatenbank an die Gemini API von Google; Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Gewicht und Tagebuch werden nicht übertragen.</p>
+      <p class="small muted">Laut den Zusatzbedingungen der Gemini API (Stand Dezember 2026) gelten für Nutzer im EWR, in der Schweiz und in Großbritannien die Datenregeln der kostenpflichtigen Dienste auch für das Gratis-Kontingent: Google verwendet die Inhalte dann nicht zur Verbesserung seiner Produkte. Außerhalb dieser Regionen darf Google Inhalte aus dem Gratis-Kontingent dafür nutzen, und Menschen können sie prüfen. Bitte bei Google nachlesen, das ist keine Rechtsberatung.</p>
+      <p class="small muted">Der Schlüssel liegt nur im Speicher dieses Browsers und ist nicht Teil der Datensicherung. In AI Studio kannst du ihn jederzeit löschen.</p></details>` : `
+    <div class="notice warn" style="margin-top:10px"><b>Kostenpflichtig:</b> Claude rechnet jede Analyse über dein Guthaben in der Claude Console ab (Schätzung: von unter 1 Cent bis ca. 10 Cent pro Foto, je nach Modell). Für die kostenlose Variante oben „Google Gemini“ wählen.</div>
     <div class="field full" style="margin-top:10px"><label for="aiModel">Modell</label>
       <select id="aiModel" data-action="ai-model">${online.MODELS.map((m) => `<option value="${m.id}" ${m.id === ai.model ? 'selected' : ''}>${esc(m.label)} – ${esc(m.hint)}</option>`).join('')}</select>
       <span class="tiny muted">Kosten pro Foto sind grobe Schätzungen (abhängig von Foto und Anzahl der Komponenten). Nach jeder Analyse zeigt die App den berechneten Betrag.</span></div>
@@ -421,7 +442,7 @@ async function renderProfile() {
       </ol></details>
     <details><summary class="small">Datenschutz &amp; Sicherheit</summary>
       <p class="small muted">Bei der Online-Analyse gehen das Foto (verkleinert auf höchstens 1280 Pixel) und dein optionaler Hinweis direkt an die Anthropic-API; Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Gewicht und Tagebuch werden nicht übertragen.</p>
-      <p class="small muted">Der Schlüssel liegt nur im Speicher dieses Browsers und ist nicht Teil der Datensicherung. Wer dein entsperrtes Gerät benutzt, könnte ihn auslesen – deshalb einen eigenen Schlüssel mit Ausgabenlimit verwenden, den du in der Console jederzeit löschen kannst.</p></details>
+      <p class="small muted">Der Schlüssel liegt nur im Speicher dieses Browsers und ist nicht Teil der Datensicherung. Wer dein entsperrtes Gerät benutzt, könnte ihn auslesen – deshalb einen eigenen Schlüssel mit Ausgabenlimit verwenden, den du in der Console jederzeit löschen kannst.</p></details>`}
 
     <h4 class="sub-h">Offline-Erkennung (Ersatz ohne Internet)</h4>
     <p class="small muted" style="margin:0 0 10px">${esc(recognizer.MODEL_INFO.name)}. Läuft komplett auf deinem Gerät. Einmaliger Download von ca. 100 MB (Modell 84 MB + Laufzeit 15 MB).</p>
@@ -450,9 +471,9 @@ async function renderProfile() {
     <h3>Über die Werte</h3>
     <details><summary>Woher kommen die Nährwerte?</summary>
       <p class="muted">${esc(meta?.source || '')}. ${meta?.count || ''} Einträge pro 100 g bzw. 100 ml. Einträge mit „Rezept“ sind von dieser App aus Datenbank-Zutaten zusammengesetzt (Schätzung, ohne Garverluste und ohne zugesetztes Salz). Standardportionen sind Schätzwerte.</p>
-      <p class="muted">Markenprodukte: Packungsangaben aus Open Food Facts (Open Database License), von Freiwilligen erfasst und nicht amtlich geprüft. Komponenten mit „KI-Schätzung“: Werte von Claude geschätzt, weil kein passender Eintrag gefunden wurde.</p></details>
+      <p class="muted">Markenprodukte: Packungsangaben aus Open Food Facts (Open Database License), von Freiwilligen erfasst und nicht amtlich geprüft. Komponenten mit „KI-Schätzung“: Werte von der KI (Gemini bzw. Claude) geschätzt, weil kein passender Eintrag gefunden wurde.</p></details>
     <details><summary>Wie genau ist die Foto-Erkennung?</summary>
-      <p class="muted"><b>Online (Claude):</b> erkennt auch gemischte Teller, Beilagen, Getränke und Verpackungen und schätzt die Menge anhand von Teller, Besteck und Packungsgröße. Die Mengen bleiben Schätzungen – Fett in der Pfanne, Soßen und verdeckte Zutaten sieht auch Claude nicht sicher. Eine eigene Genauigkeitsmessung gibt es dafür (noch) nicht.</p>
+      <p class="muted"><b>Online (Gemini bzw. Claude):</b> erkennt auch gemischte Teller, Beilagen, Getränke und Verpackungen und schätzt die Menge anhand von Teller, Besteck und Packungsgröße. Die Mengen bleiben Schätzungen – Fett in der Pfanne, Soßen und verdeckte Zutaten sieht auch die KI nicht sicher. Eine eigene Genauigkeitsmessung gibt es dafür (noch) nicht.</p>
       <p class="muted"><b>Offline:</b> Das Modell erkennt, <em>was</em> wahrscheinlich auf dem Teller liegt – nicht wie viel und nicht, wie viel Öl, Butter oder Sahne verwendet wurde. Diese beiden Punkte machen in der Praxis den größten Fehler aus. Prüfe deshalb immer den Vorschlag und passe die Menge an.</p>
       <p class="muted">Eigener Test mit 960 Fotos aus dem Food-101-Datensatz (24 Gerichtsarten mit Gegenstück in der Datenbank): Der erste Vorschlag war in 55 % der Fälle passend, unter den ersten fünf in 82 %. Gut: Pizza, Burger, Pfannkuchen, Risotto, Steak. Schwach: Hummus, Krapfen, Chicken Wings. Für typisch österreichische Gerichte gibt es keine Messung.</p>
       <p class="muted"> Bestätigte Fotos werden lokal gespeichert und helfen bei ähnlichen Gerichten beim nächsten Mal.</p></details>
@@ -550,7 +571,7 @@ function runRecognition(bitmap) {
   return runOffline(bitmap);
 }
 
-// ---------- Online (Claude + Open Food Facts)
+// ---------- Online (Gemini oder Claude + Open Food Facts)
 async function runOnline(src, hint = '') {
   const draft = state.draft;
   if (!draft) return;
@@ -594,7 +615,7 @@ async function saveOffProduct(p) {
   return getFood(f.id);
 }
 
-/** Ergebnis von Claude -> Komponenten des Entwurfs (Datenbank, Open Food Facts oder Schätzung). */
+/** Ergebnis der KI -> Komponenten des Entwurfs (Datenbank, Open Food Facts oder Schätzung). */
 async function resolveAIItems(r) {
   const out = [];
   for (const x of r.items) {
@@ -670,7 +691,7 @@ function aiSourcesText(items) {
     else if (it.src === 'OFF') c.off++;
     else c.db++;
   }
-  return [c.db && `${c.db}× Nährwertdatenbank`, c.off && `${c.off}× Open Food Facts`, c.ki && `${c.ki}× Schätzung von Claude`].filter(Boolean).join(', ');
+  return [c.db && `${c.db}× Nährwertdatenbank`, c.off && `${c.off}× Open Food Facts`, c.ki && `${c.ki}× KI-Schätzung`].filter(Boolean).join(', ');
 }
 
 function aiHTML() {
@@ -678,7 +699,7 @@ function aiHTML() {
   const d = state.draft;
   if (a.status === 'running') {
     return `<div class="card"><div class="row"><span class="spinner"></span><b class="small" id="aiText" aria-live="polite">${esc(a.text)}</b></div>
-      <p class="tiny muted" style="margin:6px 0 8px">Online-Analyse mit Claude – dauert meist 10–40 Sekunden.</p>
+      <p class="tiny muted" style="margin:6px 0 8px">Online-Analyse${online.isFree() ? ' (kostenlos)' : ''} – kann bis zu einer Minute dauern.</p>
       <button class="btn small" data-action="ai-cancel">Abbrechen</button></div>`;
   }
   const hintField = `<div class="row" style="margin-top:8px"><input id="aiHint" type="text" maxlength="300" placeholder="z. B. mit Topfen, halbe Portion, Cola zero" value="${esc(a.hint || '')}" aria-label="Hinweis für die Analyse"><button class="btn small" data-action="ai-retry">Neu analysieren</button></div>`;
@@ -692,11 +713,11 @@ function aiHTML() {
   if (r.notFood || !r.items.length) {
     return `<div class="notice warn"><strong>Kein Essen erkannt.</strong> ${esc(r.notes)}<br>Gib einen Hinweis und analysiere neu, oder suche die Komponenten.${hintField}</div>`;
   }
-  const meta = [r.modelLabel, `${Math.round(r.ms / 1000)} s`, r.costUSD !== null ? `≈ ${fmtUSD(r.costUSD)}` : ''].filter(Boolean).join(' · ');
+  const meta = [r.modelLabel, `${Math.round(r.ms / 1000)} s`, r.free ? 'kostenlos' : r.costUSD !== null ? `≈ ${fmtUSD(r.costUSD)}` : ''].filter(Boolean).join(' · ');
   return `<div class="card stack ai-card">
     <div class="row between" style="align-items:flex-start"><b class="small">✓ Online erkannt: ${esc(r.dish)}</b><span class="tiny muted" style="white-space:nowrap">${esc(meta)}</span></div>
     ${r.notes ? `<p class="small muted" style="margin:0">${esc(r.notes)}</p>` : ''}
-    <p class="tiny muted" style="margin:0">Komponenten und Mengen sind Schätzungen von Claude – bitte prüfen und anpassen. Nährwerte: ${esc(aiSourcesText(d.items) || '–')}.</p>
+    <p class="tiny muted" style="margin:0">Komponenten und Mengen sind Schätzungen der KI – bitte prüfen und anpassen. Nährwerte: ${esc(aiSourcesText(d.items) || '–')}.</p>
     <details><summary class="small">Falsch erkannt? Hinweis geben</summary>${hintField}</details>
   </div>`;
 }
@@ -708,7 +729,7 @@ function recogHTML() {
   const r = state.recog;
   if (r.status === 'idle') {
     // gespeicherte Mahlzeit mit Foto: Analyse auf Wunsch
-    return online.hasKey() ? `<button class="btn block" data-action="ai-run">Foto online analysieren (Claude)</button>` : '';
+    return online.hasKey() ? `<button class="btn block" data-action="ai-run">Foto online analysieren${online.isFree() ? ' (kostenlos)' : ''}</button>` : '';
   }
   if (r.status === 'loading') {
     return `<div class="card"><div class="row"><span class="spinner"></span><b class="small">Bilderkennung wird vorbereitet…</b></div>
@@ -764,8 +785,8 @@ function itemHTML(it, idx) {
   return `<div class="item" data-idx="${idx}">
     <div class="item-head">
       <div class="grow"><div class="item-name">${esc(shortName(it.name))}${it.src === 'REZ' ? '<span class="tag">REZEPT</span>' : ''}${it.src === 'EIGEN' ? '<span class="tag">EIGEN</span>' : ''}${it.src === 'OFF' ? '<span class="tag">PRODUKT</span>' : ''}${it.src === 'KI' ? '<span class="tag">KI-SCHÄTZUNG</span>' : ''}</div>
-        <div class="item-src">${esc(food ? sourceLabel(food) : it.src === 'KI' ? 'Nährwerte von Claude geschätzt (kein Datenbank-Eintrag)' : 'gespeicherte Werte')} · ${esc(it.name)}</div>
-        ${it.ai && it.aiNote ? `<div class="ai-note">Claude, Sicherheit ${esc(it.aiConf)}: ${esc(it.aiNote)}</div>` : ''}
+        <div class="item-src">${esc(food ? sourceLabel(food) : it.src === 'KI' ? 'Nährwerte von der KI geschätzt (kein Datenbank-Eintrag)' : 'gespeicherte Werte')} · ${esc(it.name)}</div>
+        ${it.ai && it.aiNote ? `<div class="ai-note">KI, Sicherheit ${esc(it.aiConf)}: ${esc(it.aiNote)}</div>` : ''}
         ${food?.warn ? `<div class="ai-note">⚠ ${esc(food.warn)}</div>` : ''}</div>
       ${food ? `<button class="icon-btn" data-action="fav" data-id="${food.id}" aria-pressed="${state.favs.has(food.id)}" aria-label="${state.favs.has(food.id) ? 'Aus Favoriten entfernen' : 'Als Favorit merken'}" style="font-size:20px">${state.favs.has(food.id) ? '★' : '☆'}</button>` : ''}
       <button class="icon-btn" data-action="item-remove" data-idx="${idx}" aria-label="Entfernen" style="font-size:18px">🗑</button>
@@ -1212,9 +1233,16 @@ document.addEventListener('click', async (ev) => {
       }
       if (el.dataset.name === 'aimode') {
         const s = online.loadSettings();
-        if (el.dataset.value === 'online' && !s.key) return toast('Zuerst unten einen API-Schlüssel speichern.', 3000);
+        if (el.dataset.value === 'online' && !online.activeKey(s)) return toast('Zuerst unten einen API-Schlüssel speichern.', 3000);
         online.saveSettings({ ...s, mode: el.dataset.value });
         return render();
+      }
+      if (el.dataset.name === 'aiprov') {
+        const s = online.loadSettings();
+        online.saveSettings({ ...s, provider: el.dataset.value });
+        await render();
+        if (el.dataset.value === 'claude') toast('Achtung: Claude ist kostenpflichtig (Abrechnung über dein Guthaben).', 4000);
+        return;
       }
       if (el.dataset.name === 'sex') {
         state.profile.sex = el.dataset.value;
@@ -1257,17 +1285,25 @@ document.addEventListener('click', async (ev) => {
     case 'ai-key-save': {
       const key = ($('#aiKey')?.value || '').trim();
       if (!key) return toast('Bitte den Schlüssel einfügen.');
-      if (!/^sk-ant-/.test(key)) return toast('Das sieht nicht nach einem Anthropic-API-Schlüssel aus (beginnt mit „sk-ant-“).', 4000);
       const s = online.loadSettings();
-      online.saveSettings({ ...s, key, mode: 'online' });
+      if (s.provider === 'claude') {
+        if (!/^sk-ant-/.test(key)) return toast('Das sieht nicht nach einem Anthropic-API-Schlüssel aus (beginnt mit „sk-ant-“).', 4000);
+        online.saveSettings({ ...s, key, mode: 'online' });
+      } else {
+        if (/^sk-ant-/.test(key)) return toast('Das ist ein Claude-Schlüssel (kostenpflichtig). Für Gemini brauchst du einen Schlüssel aus Google AI Studio.', 5000);
+        if (/\s/.test(key) || key.length < 20) return toast('Das sieht nicht nach einem Gemini-API-Schlüssel aus.', 4000);
+        // Neuer Schlüssel: Modellliste neu laden
+        online.saveSettings({ ...s, gkey: key, gmodels: [], gworking: '', mode: 'online' });
+      }
       await render();
       return testAIKey();
     }
     case 'ai-key-test': return testAIKey();
     case 'ai-key-delete': {
-      if (!confirm('API-Schlüssel von diesem Gerät entfernen? (In der Claude Console bleibt er bestehen – dort kannst du ihn bei Bedarf löschen.)')) return;
       const s = online.loadSettings();
-      online.saveSettings({ ...s, key: '', mode: 'offline' });
+      const where = s.provider === 'claude' ? 'In der Claude Console' : 'In Google AI Studio';
+      if (!confirm(`API-Schlüssel von diesem Gerät entfernen? (${where} bleibt er bestehen – dort kannst du ihn bei Bedarf löschen.)`)) return;
+      online.saveSettings(s.provider === 'claude' ? { ...s, key: '', mode: s.gkey ? s.mode : 'offline' } : { ...s, gkey: '', gmodels: [], gworking: '', mode: 'offline' });
       render();
       return toast('Schlüssel entfernt');
     }
@@ -1448,9 +1484,10 @@ document.addEventListener('change', async (ev) => {
     return;
   }
   if (el.dataset.action === 'ai-model') {
-    online.saveSettings({ ...online.loadSettings(), model: el.value });
+    const s = online.loadSettings();
+    online.saveSettings(s.provider === 'claude' ? { ...s, model: el.value } : { ...s, gmodel: el.value });
     render();
-    return toast(`Modell: ${online.modelInfo(el.value).label}`, 1500);
+    return toast(`Modell: ${online.activeLabel()}`, 1500);
   }
   if (el.dataset.action === 'variant' && d && el.value) {
     const idx = Number(el.dataset.idx);
@@ -1521,13 +1558,16 @@ document.addEventListener('keydown', (ev) => {
 
 async function testAIKey() {
   const s = online.loadSettings();
-  if (!s.key) return;
-  toast('Prüfe Schlüssel…', 1500);
+  if (!online.activeKey(s)) return;
+  toast('Prüfe Schlüssel…', 8000);
   try {
-    await online.testKey(s.key);
-    toast(`Schlüssel funktioniert ✓ – Fotos werden jetzt mit ${online.modelInfo(s.model).label} analysiert.`, 4000);
+    const r = await online.testKey();
+    if (state.tab === 'profile') await render();
+    toast(s.provider === 'claude'
+      ? `Schlüssel funktioniert ✓ – Fotos werden jetzt mit ${r.label} analysiert (kostenpflichtig).`
+      : `Schlüssel funktioniert ✓ – Gratis-Kontingent aktiv. Fotos werden jetzt kostenlos mit ${r.label} analysiert.`, 5000);
   } catch (e) {
-    toast(await online.explainError(e), 6000);
+    toast(await online.explainError(e), 8000);
   }
 }
 

@@ -1,0 +1,360 @@
+// Online-Fotoanalyse mit Google Gemini – über das Gratis-Kontingent der Gemini API (eigener Schlüssel).
+//
+// Ablauf (EINE Anfrage pro Foto, damit das Gratis-Kontingent lange reicht):
+//  1. Foto + Anweisung + Liste aller Einträge der lokalen Nährwertdatenbank (id | Name) an Gemini.
+//  2. Gemini antwortet mit JSON nach festem Schema: Komponenten, Mengen, gewählter Datenbank-Eintrag,
+//     bei Markenprodukten ein Suchbegriff (und Barcode, falls vollständig lesbar), sonst eigene Schätzung.
+//  3. Markenprodukte schlägt die App selbst in Open Food Facts nach (kostenlos).
+//
+// Kosten: Ohne verknüpftes Abrechnungskonto gibt es bei Google nur das Gratis-Kontingent. Ist es
+// aufgebraucht, lehnt die API weitere Anfragen ab (HTTP 429) – die App zeigt das an.
+// Der Schlüssel bleibt im Browser-Speicher dieses Geräts und geht nur an generativelanguage.googleapis.com.
+
+import { allFoods } from './foods.js';
+import * as off from './off.js';
+import { imageForAI, PER100 } from './online.js';
+
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+const TIMEOUT = 90000;
+const MAX_ATTEMPTS = 3; // höchstens so viele Modelle ausprobieren (Kontingent je Modell getrennt)
+
+export class GeminiError extends Error {
+  constructor(kind, message = '', { status = 0, retry = '' } = {}) {
+    super(message || kind);
+    this.name = 'GeminiError';
+    this.kind = kind;
+    this.status = status;
+    this.retry = retry;
+  }
+}
+
+// ---------------------------------------------------------------- HTTP
+function classify(status, err) {
+  const msg = String(err?.message || '');
+  const details = Array.isArray(err?.details) ? err.details : [];
+  const reasons = details.map((d) => d?.reason).filter(Boolean);
+  const retry = details.find((d) => String(d?.['@type'] || '').endsWith('RetryInfo'))?.retryDelay || '';
+  if (reasons.includes('API_KEY_INVALID') || /api key (not valid|expired|invalid)/i.test(msg)) return { kind: 'key', retry };
+  if (/location is not supported|not (available|supported) in your (country|region)/i.test(msg)) return { kind: 'location', retry };
+  if (status === 400 && /billing|free tier/i.test(msg)) return { kind: 'nofree', retry };
+  if (status === 401 || status === 403) return { kind: 'permission', retry };
+  if (status === 404) return { kind: 'notfound', retry };
+  if (status === 429) {
+    const viol = details.flatMap((d) => (Array.isArray(d?.violations) ? d.violations : []));
+    if (/limit:\s*0\b/.test(msg)) return { kind: 'quota_zero', retry };
+    if (viol.some((v) => /PerDay/i.test(String(v?.quotaId || ''))) || /per day/i.test(msg)) return { kind: 'quota_day', retry };
+    return { kind: 'quota', retry };
+  }
+  if (status >= 500) return { kind: 'overloaded', retry };
+  return { kind: 'bad', retry };
+}
+
+async function call(path, { key, body, signal, timeout = TIMEOUT }) {
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, timeout);
+  let res;
+  try {
+    res = await fetch(`${API}/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': key, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw new GeminiError('abort');
+    if (timedOut) throw new GeminiError('timeout');
+    throw new GeminiError('network', String(e?.message || e));
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    /* kein JSON */
+  }
+  if (!res.ok) {
+    const err = json?.error || {};
+    const { kind, retry } = classify(res.status, err);
+    throw new GeminiError(kind, String(err.message || `HTTP ${res.status}`), { status: res.status, retry });
+  }
+  return json;
+}
+
+// ---------------------------------------------------------------- Modelle
+/**
+ * Modelle sortieren: zuerst „Flash“ (stabil, neueste Version), dann „Flash-Lite“, dann Vorschau-Versionen.
+ * Pro-Modelle und Spezialmodelle (Bild-/Audio-Erzeugung, Live, Einbettungen …) werden ausgelassen.
+ */
+export function rankModels(models) {
+  const out = [];
+  for (const m of models || []) {
+    const id = String(m?.name || '').replace(/^models\//, '');
+    if (!/^gemini-/.test(id) || !id.includes('flash')) continue;
+    if (!(m.supportedGenerationMethods || []).includes('generateContent')) continue;
+    if (/image|tts|audio|live|embed|computer|robotic|native|learnlm|aqa|thinking|omni|pro\b/.test(id)) continue;
+    const latest = /-latest$/.test(id);
+    const lite = id.includes('lite');
+    const preview = /preview|exp/.test(id);
+    const version = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1]) || 0;
+    const dated = /-\d{2,}/.test(id.replace(/^gemini-\d+(?:\.\d+)?/, ''));
+    const group = (lite ? 2 : 0) + (preview ? 4 : 0) + (latest ? 1 : 0);
+    out.push({ id, label: m.displayName || id, group, version, dated });
+  }
+  out.sort((a, b) => a.group - b.group || b.version - a.version || a.dated - b.dated || a.id.length - b.id.length);
+  return out.map(({ id, label }) => ({ id, label }));
+}
+
+export async function listModels(key, signal) {
+  const all = [];
+  let token = '';
+  for (let i = 0; i < 5; i++) {
+    const j = await call(`models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`, { key, signal, timeout: 20000 });
+    all.push(...(j?.models || []));
+    token = j?.nextPageToken || '';
+    if (!token) break;
+  }
+  return rankModels(all);
+}
+
+function orderModels({ model, models, preferred }) {
+  const ids = [];
+  if (model && model !== 'auto') ids.push(model);
+  if (preferred) ids.push(preferred);
+  ids.push(...(models || []).map((m) => m.id));
+  return [...new Set(ids)];
+}
+
+const RETRYABLE = new Set(['notfound', 'quota', 'quota_day', 'quota_zero', 'overloaded']);
+
+/** Probiert die Modelle der Reihe nach, bis eines antwortet (Kontingent je Modell getrennt). */
+async function generate(body, { key, order, signal, onTry }) {
+  const errors = [];
+  for (const id of order.slice(0, MAX_ATTEMPTS)) {
+    onTry?.(id);
+    try {
+      const res = await call(`models/${encodeURIComponent(id)}:generateContent`, { key, body, signal });
+      return { res, id };
+    } catch (e) {
+      if (!(e instanceof GeminiError) || !RETRYABLE.has(e.kind)) throw e;
+      errors.push(e);
+    }
+  }
+  if (!errors.length) throw new GeminiError('notfound', 'Kein passendes Gemini-Modell gefunden.');
+  // Aussagekräftigsten Fehler melden
+  if (errors.every((e) => e.kind === 'quota_zero')) throw new GeminiError('nofree', errors[0].message, { status: 429 });
+  const pick = errors.find((e) => e.kind === 'quota_day') || errors.find((e) => e.kind === 'quota') || errors[errors.length - 1];
+  throw pick;
+}
+
+/**
+ * Schlüssel prüfen: Modellliste laden (kostenlos) und eine winzige Anfrage stellen
+ * (zeigt, ob für das Konto ein Gratis-Kontingent besteht; verbraucht eine Anfrage davon).
+ */
+export async function testKey(key, { model = 'auto' } = {}) {
+  const models = await listModels(key);
+  if (!models.length) throw new GeminiError('notfound', 'Kein passendes Gemini-Modell für diesen Schlüssel gefunden.');
+  const { id } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit: OK' }] }] }, { key, order: orderModels({ model, models }) });
+  return { models, working: id, label: (models.find((m) => m.id === id) || { label: id }).label };
+}
+
+// ---------------------------------------------------------------- Anweisung & Schema
+function catalog() {
+  const groups = new Map();
+  for (const f of allFoods()) {
+    const cat = f.src === 'EIGEN' || f.src === 'OFF' ? 'Eigene Lebensmittel und Produkte des Nutzers' : String(f.c || 'Sonstiges').split('/').pop();
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(`${f.id} | ${f.n}${f.src === 'REZ' ? ' [Rezept]' : ''}`);
+  }
+  return [...groups].map(([c, lines]) => `# ${c}\n${lines.join('\n')}`).join('\n');
+}
+
+function systemText() {
+  return `You analyse a photo of a meal or food product for a nutrition-tracking app used in Austria. Reply in German (Austrian terms welcome).
+
+Identify each separately visible component (main dish, side dish, sauce, salad, bread, dessert, drink, packaged product) and estimate the amount actually shown, in grams (millilitres for drinks). Use visual scale cues such as plate size (dinner plates are usually 26–28 cm), cutlery, hands, glasses and package sizes.
+
+Choose the nutrition source for each component in this order:
+1. source "db": the best matching entry of the app's database listed below (Swiss Food Composition Database). Put its id in db_id, exactly as listed. Names use Swiss terms (Poulet = Hähnchen/Hendl, Rahm = Sahne/Obers, Teigwaren = Nudeln, Kartoffelstock = Püree, Rüebli = Karotten, Peperoni = Paprika, Quark = Topfen). Choose the entry whose preparation matches (cooked vs. raw, fried, breaded). Entries marked [Rezept] are composed dishes that already contain typical cooking fat; use them for whole dishes such as Schnitzel or Spaghetti Bolognese, or list the components separately if that fits the photo better.
+2. source "product": a clearly identifiable branded packaged product (readable brand and product name). Put brand and product name into product_query (for example "Red Bull Energy Drink"), and the barcode digits into barcode only if you can read all of them; never guess digits. The app looks the product up in Open Food Facts.
+3. source "estimate": only when neither fits.
+
+Always fill per100 with your own best estimate per 100 g (or 100 ml), because the app falls back to it. Use "" for db_id, product_query and barcode when they do not apply. If the photo shows no food, set not_food to true and return no items. Keep each reason to one short German sentence.
+
+Database (id | name):
+${catalog()}`;
+}
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    dish: { type: 'string', description: 'short German title of the meal' },
+    not_food: { type: 'boolean' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'German display name of the component' },
+          source: { type: 'string', enum: ['db', 'product', 'estimate'] },
+          db_id: { type: 'string', description: 'id from the database list if source is db, else empty' },
+          product_query: { type: 'string', description: 'brand and product name if source is product, else empty' },
+          barcode: { type: 'string', description: 'all barcode digits if completely readable, else empty' },
+          amount: { type: 'number', description: 'estimated amount shown in the photo' },
+          unit: { type: 'string', enum: ['g', 'ml'] },
+          per100: PER100,
+          confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
+          reason: { type: 'string', description: 'one short German sentence: what you saw and how you estimated the amount' },
+        },
+        required: ['name', 'source', 'db_id', 'product_query', 'barcode', 'amount', 'unit', 'per100', 'confidence', 'reason'],
+        additionalProperties: false,
+      },
+    },
+    notes: { type: 'string', description: 'short German note on the main uncertainties (hidden fat, sauce, portion), or empty' },
+  },
+  required: ['dish', 'not_food', 'items', 'notes'],
+  additionalProperties: false,
+};
+
+// ---------------------------------------------------------------- Produkte (Open Food Facts)
+const VARIANT = /zero|light|sugar ?free|zuckerfrei|ohne zucker|diet/i;
+
+async function findProduct(x, signal) {
+  const code = String(x.barcode || '').replace(/\D/g, '');
+  if (code && off.validBarcode(code)) {
+    const p = await off.byBarcode(code, { signal });
+    if (p && p.per100.k !== null) return p;
+  }
+  const q = String(x.product_query || '').trim().slice(0, 100);
+  if (!q) return null;
+  const hits = (await off.search(q, { signal, limit: 5 })).filter((h) => !h.approx && h.per100.k !== null);
+  // „Zero“/„Light“-Varianten nur, wenn sie auch gemeint sind
+  const wantVariant = VARIANT.test(q);
+  hits.sort((a, b) => (VARIANT.test(a.name) !== wantVariant) - (VARIANT.test(b.name) !== wantVariant));
+  return hits[0] || null;
+}
+
+// ---------------------------------------------------------------- Analyse
+function parseJSON(text) {
+  const t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
+  return JSON.parse(t);
+}
+
+/**
+ * Analysiert ein Foto.
+ * @param opts { key, model ('auto' oder ID), models (Liste), preferred (zuletzt funktionierendes Modell), hint, signal, onStatus, onModels, onWorking }
+ * @returns { dish, notFood, notes, items:[roh, Format wie bei Claude], products: Map, model, modelLabel, ms, costUSD:null, free:true, tokens }
+ */
+export async function analyzePhoto(src, { key, model = 'auto', models = [], preferred = '', hint = '', signal, onStatus, onModels, onWorking } = {}) {
+  const t0 = performance.now();
+  if (!key) throw new GeminiError('key', 'Kein API-Schlüssel hinterlegt (Profil → Bilderkennung).');
+  onStatus?.('Foto wird vorbereitet…');
+  let list = models;
+  if (!list.length) {
+    list = await listModels(key, signal);
+    onModels?.(list);
+  }
+  const img = await imageForAI(src);
+  const labelOf = (id) => (list.find((m) => m.id === id) || { label: id }).label;
+  const userText = `Analysiere dieses Foto für mein Ernährungstagebuch.${hint ? `\nHinweis von mir: ${hint.slice(0, 300)}` : ''}`;
+  const body = {
+    systemInstruction: { parts: [{ text: systemText() }] },
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: img.data } }, { text: userText }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
+  };
+  const { res, id } = await generate(body, {
+    key,
+    order: orderModels({ model, models: list, preferred }),
+    signal,
+    onTry: (m) => onStatus?.(`${labelOf(m)} analysiert das Foto…`),
+  });
+  onWorking?.(id);
+
+  const cand = res?.candidates?.[0];
+  if (!cand) {
+    if (res?.promptFeedback?.blockReason) throw new GeminiError('blocked', res.promptFeedback.blockReason);
+    throw new GeminiError('empty');
+  }
+  const finish = cand.finishReason || 'STOP';
+  const text = (cand.content?.parts || []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+  if (!text && finish !== 'STOP' && finish !== 'MAX_TOKENS') throw new GeminiError('blocked', finish);
+  let parsed;
+  try {
+    parsed = parseJSON(text);
+  } catch {
+    throw new GeminiError('empty', finish === 'MAX_TOKENS' ? 'Antwort zu lang' : 'kein gültiges JSON');
+  }
+
+  const raw = Array.isArray(parsed?.items) ? parsed.items.slice(0, 12) : [];
+  const products = new Map();
+  const wanted = raw.filter((x) => x?.source === 'product');
+  if (wanted.length) onStatus?.(`Suche in Open Food Facts: ${wanted.map((x) => `„${x.product_query || x.barcode}“`).join(', ')}`);
+  const items = await Promise.all(
+    raw.map(async (x) => {
+      const it = { ...x, product_code: '' };
+      if (x?.source !== 'product') return it;
+      const p = await findProduct(x, signal).catch((e) => {
+        if (signal?.aborted) throw new GeminiError('abort');
+        console.warn('Open Food Facts', e);
+        return null;
+      });
+      if (p) {
+        products.set(p.code, p);
+        it.product_code = p.code;
+      } else {
+        it.source = 'estimate';
+        it.reason = `${String(x.reason || '').trim()} (In Open Food Facts nicht gefunden – Werte geschätzt.)`.trim();
+      }
+      return it;
+    }),
+  );
+  const um = res.usageMetadata || {};
+  return {
+    dish: String(parsed?.dish || '').slice(0, 80),
+    notFood: !!parsed?.not_food,
+    notes: String(parsed?.notes || '').slice(0, 400),
+    items,
+    products,
+    model: res.modelVersion || id,
+    modelLabel: labelOf(id),
+    ms: Math.round(performance.now() - t0),
+    costUSD: null,
+    free: true,
+    tokens: { input: um.promptTokenCount || 0, output: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0) },
+  };
+}
+
+// ---------------------------------------------------------------- Fehlermeldungen
+function waitText(retry) {
+  const s = Math.ceil(parseFloat(retry) || 0);
+  return s > 0 ? (s > 90 ? `${Math.ceil(s / 60)} Minuten` : `${s} Sekunden`) : 'einer Minute';
+}
+
+export function explainError(e) {
+  if (!(e instanceof GeminiError)) return String(e?.message || e);
+  switch (e.kind) {
+    case 'abort': return 'Abgebrochen.';
+    case 'key': return 'Der API-Schlüssel wurde von Google abgelehnt. Bitte im Profil prüfen.';
+    case 'permission': return `Der Schlüssel darf die Gemini API nicht verwenden (in Google AI Studio prüfen). ${e.message}`;
+    case 'location': return 'Die Gemini API ist von deinem Standort bzw. Netz aus nicht verfügbar.';
+    case 'nofree': return 'Für dein Google-Konto steht kein Gratis-Kontingent zur Verfügung (das entscheidet Google automatisch). Ohne Abrechnungskonto geht die Online-Analyse damit nicht – nutze die Offline-Erkennung oder die Suche.';
+    case 'quota_zero': return 'Für dieses Modell gibt es kein Gratis-Kontingent. Wähle im Profil „Automatisch“.';
+    case 'quota_day': return 'Das kostenlose Tageskontingent ist aufgebraucht. Ab morgen geht es wieder – bis dahin Offline-Erkennung oder Suche verwenden.';
+    case 'quota': return `Zu viele Anfragen in kurzer Zeit (Gratis-Kontingent). Bitte in ${waitText(e.retry)} nochmal versuchen.`;
+    case 'notfound': return 'Kein passendes Gemini-Modell gefunden – im Profil „Automatisch“ wählen und den Schlüssel testen.';
+    case 'overloaded': return 'Google Gemini ist gerade überlastet oder gestört. Bitte gleich nochmal versuchen.';
+    case 'network': return 'Keine Verbindung zu Google (offline?).';
+    case 'timeout': return 'Zeitüberschreitung – die Verbindung ist zu langsam.';
+    case 'blocked': return 'Gemini hat die Analyse dieses Fotos abgelehnt.';
+    case 'empty': return 'Gemini hat keine verwertbare Antwort geliefert – bitte nochmal versuchen.';
+    default: return `Anfrage abgelehnt: ${e.message}`;
+  }
+}

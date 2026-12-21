@@ -5,14 +5,15 @@ Balken zeigen, wie weit du bei Energie, Protein, Kohlenhydraten, Fett, Ballastst
 gesättigten Fettsäuren, Zucker und Salz für den Tag bist.
 
 Daten bleiben auf dem Gerät: kein Konto, kein eigener Server. Fotos verlassen das Gerät nur, wenn du die
-**Online-Analyse** einschaltest (dann gehen sie an die Claude-API von Anthropic, siehe unten).
+**Online-Analyse** einschaltest (dann gehen sie an Google Gemini bzw. – falls ausdrücklich gewählt – an Anthropic, siehe unten).
 
 ## Was die App kann
 
-- **Online-Fotoanalyse mit Claude** (Standard, sobald ein API-Schlüssel hinterlegt ist): Claude erkennt die
-  Komponenten auf dem Foto, schätzt die Mengen und sucht die Nährwerte selbst – zuerst in der lokalen
-  Datenbank, bei Markenprodukten in Open Food Facts. Nur wenn nichts passt, schätzt Claude die Werte
+- **Online-Fotoanalyse, kostenlos mit Google Gemini** (Standard, sobald ein Schlüssel hinterlegt ist): Die KI
+  erkennt die Komponenten auf dem Foto, schätzt die Mengen und wählt die Nährwerte aus der lokalen Datenbank;
+  Markenprodukte schlägt die App in Open Food Facts nach. Nur wenn nichts passt, schätzt die KI die Werte
   (in der App als „KI-SCHÄTZUNG“ markiert). Ein Hinweisfeld („halbe Portion“, „ohne Sauce“) verfeinert das Ergebnis.
+  Optional (kostenpflichtig) lässt sich stattdessen Claude von Anthropic verwenden.
 - **Online-Produktsuche** (Open Food Facts): in der Suche „Online suchen“ oder einen Barcode (EAN) eintippen.
   Übernommene Produkte werden lokal gespeichert und sind danach auch offline in der Suche.
 - **Foto-Erkennung auf dem Gerät** (Offline-Ersatz): CLIP ViT-B/16 (OpenAI, MIT-Lizenz) als int8-ONNX-Modell
@@ -37,17 +38,43 @@ Daten bleiben auf dem Gerät: kein Konto, kein eigener Server. Fotos verlassen d
 - **Offline**: Service Worker cacht App, Datenbank, Laufzeit und Modell. Ohne Internet oder ohne Schlüssel
   nutzt die App automatisch die Erkennung auf dem Gerät.
 
-## Online-Analyse einrichten (Claude-API)
+## Online-Analyse einrichten
 
-Die App ruft die Claude-API direkt vom Browser aus auf – mit **deinem eigenen API-Schlüssel**. Es gibt keinen
+Die App ruft die KI direkt vom Browser aus auf – mit **deinem eigenen API-Schlüssel**. Es gibt keinen
 Zwischenserver; der Schlüssel liegt nur im Speicher des Browsers auf deinem Gerät (localStorage) und ist
 nicht im Export enthalten.
+
+### Kostenlos: Google Gemini (Standard)
+
+1. https://aistudio.google.com/apikey mit einem Google-Konto öffnen, den Bedingungen zustimmen.
+2. „API-Schlüssel erstellen“, kopieren.
+3. **Kein** Abrechnungskonto (Billing) verknüpfen und kein Guthaben kaufen. Laut Google-Doku braucht das
+   kostenpflichtige Kontingent ein verknüpftes Abrechnungskonto mit Vorauszahlung; ohne das gibt es nur das
+   Gratis-Kontingent. Ist es aufgebraucht, lehnt die API Anfragen ab (die App meldet das).
+4. In der App: *Profil → Bilderkennung → Dienst „Google Gemini – kostenlos“* → Schlüssel einfügen → „Speichern“.
+   Die App prüft dabei, ob dein Konto ein Gratis-Kontingent hat (das entscheidet Google automatisch).
+
+Pro Foto stellt die App **eine** Anfrage: Foto + Namensliste der Nährwertdatenbank (≈ 41.000 Zeichen) →
+JSON mit Komponenten, Mengen und gewählten Datenbank-Einträgen. Markenprodukte sucht die App danach selbst in
+Open Food Facts. „Automatisch“ wählt das neueste stabile Flash-Modell und weicht auf ein anderes aus, wenn für
+ein Modell kein Gratis-Kontingent (mehr) da ist. Wie viele Anfragen pro Tag gratis sind, legt Google fest
+(je Modell und Konto, in AI Studio sichtbar); die Zahlen ändern sich immer wieder.
+
+**Datenschutz Gemini:** Foto (verkleinert), Hinweistext und die Namensliste der Datenbank gehen an Google.
+Laut den Gemini-API-Zusatzbedingungen gelten für Nutzer im EWR, in der Schweiz und in Großbritannien die
+Datenregeln der kostenpflichtigen Dienste auch für das Gratis-Kontingent (keine Verwendung zur
+Produktverbesserung); in anderen Regionen darf Google Gratis-Inhalte dafür nutzen und von Menschen prüfen lassen.
+Dieselben Bedingungen sagen auch, dass man API-Clients für Nutzer im EWR, in der Schweiz und in Großbritannien
+nur mit kostenpflichtigen Diensten anbieten darf. Ob das für eine private App gilt, in der jede Person ihren
+eigenen Schlüssel verwendet, ist unklar (wird im Google-Forum diskutiert). Das ist keine Rechtsberatung.
+
+### Optional, kostenpflichtig: Claude (Anthropic)
 
 1. Konto in der Claude Console anlegen: https://platform.claude.com
 2. Unter *Billing* Guthaben kaufen (Mindestbetrag laut Anthropic 5 US-$; die API hat kein Gratis-Kontingent).
 3. Unter *Spend limits* (https://platform.claude.com/spending/spend-limits) ein **monatliches Ausgabenlimit** setzen (empfohlen, z. B. 5 $).
 4. Unter *API Keys* einen Schlüssel erzeugen (beginnt mit `sk-ant-`).
-5. In der App: *Profil → Bilderkennung* → Schlüssel einfügen → „Speichern & testen“. Modell wählen.
+5. In der App: *Profil → Bilderkennung → Dienst „Claude – kostenpflichtig“* → Schlüssel einfügen → „Speichern“. Modell wählen.
 
 **Kosten pro Foto (Schätzung, nicht gemessen mit echter API):** Opus 5.5 ca. 5–10 Cent, Sonnet 5.5 ca. 2–5 Cent,
 Haiku 5.5 unter 1 Cent. Grundlage: Listenpreise (pro 1 Mio. Token: Opus 5.5 $4 Eingabe / $20 Ausgabe,
@@ -55,7 +82,7 @@ Sonnet 5.5 $2 / $10, Haiku 5.5 $0,10 / $0,50), Foto auf 1280 px verkleinert (≈
 1–4 Runden mit Werkzeugaufrufen. Die App zeigt nach jeder Analyse die tatsächlich angefallenen Kosten
 (aus der Token-Abrechnung der Antwort) und den Monatsverbrauch; maßgeblich ist die Abrechnung in der Console.
 
-**Datenschutz:** Bei der Online-Analyse gehen das Foto (verkleinert) und dein Hinweistext an Anthropic,
+**Datenschutz Claude:** Bei der Online-Analyse gehen das Foto (verkleinert) und dein Hinweistext an Anthropic,
 Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Tagebuch und Gewicht werden nicht übertragen. Wer das nicht möchte, stellt im Profil auf „Nur offline“.
 
 **Sicherheit:** Ein API-Schlüssel im Browser ist für eine persönliche App auf dem eigenen Gerät vertretbar,
@@ -73,8 +100,8 @@ Bei wichtigen Werten lieber mit der Packung vergleichen.
 
 ## Wie genau ist das? (ehrlich)
 
-**Online-Analyse (Claude):** Dafür gibt es in diesem Projekt **keine eigene Messung** – es lag beim Bauen kein
-API-Schlüssel vor, getestet wurde nur der Ablauf mit nachgestellten Antworten. Wie gut Erkennung und
+**Online-Analyse (Gemini bzw. Claude):** Dafür gibt es in diesem Projekt **keine eigene Messung** – es lag beim
+Bauen kein API-Schlüssel vor, getestet wurde nur der Ablauf mit nachgestellten Antworten. Wie gut Erkennung und
 Mengenschätzung mit echten Fotos sind, zeigt erst die Nutzung. Mengen aus einem Foto bleiben grundsätzlich
 Schätzungen (Teller, Besteck und Verpackungen helfen als Größenvergleich).
 
@@ -163,7 +190,8 @@ js/app.js                        App-Logik (Vanilla JS, ES-Module)
 js/nutrition.js                  Tagesbedarf, Balken-Logik
 js/foods.js                      Datenbank, Suche, Synonyme
 js/recognizer.js                 CLIP-Erkennung (ONNX Runtime Web)
-js/online.js                     Online-Analyse mit Claude (Werkzeuge: Datenbank, Open Food Facts)
+js/online.js                     Einstellungen Online-Analyse; Claude (Werkzeuge: Datenbank, Open Food Facts)
+js/gemini.js                     Online-Analyse mit Google Gemini (Gratis-Kontingent), Modellwahl, Fehler
 js/off.js                        Open-Food-Facts-Abfragen, Plausibilitätsprüfung
 js/vendor/anthropic-sdk.mjs      Anthropic TypeScript SDK, gebündelt (Apache-2.0; npm run vendor-sdk)
 js/store.js                      IndexedDB / localStorage, Export/Import
@@ -193,7 +221,9 @@ Neue Rezepte/Portionsregeln: in `tools/build_foods.py` (`RECIPES`, `PORTION_RULE
   Hinweis: Es gibt inzwischen eine neuere Version (V7.x); diese App nutzt den frei gespiegelten Stand V6.1 (2019).
 - Bilderkennung: CLIP (OpenAI, MIT), ONNX-Export `Xenova/clip-vit-base-patch16`.
 - Laufzeit: ONNX Runtime Web (Microsoft, MIT).
-- Online-Analyse: Claude-API von Anthropic über das Anthropic TypeScript SDK (Apache-2.0).
+- Online-Analyse (kostenlos): Gemini API von Google. Preise/Gratis-Kontingent: https://ai.google.dev/gemini-api/docs/pricing,
+  Abrechnung: https://ai.google.dev/gemini-api/docs/billing, Bedingungen: https://ai.google.dev/gemini-api/terms
+- Online-Analyse (optional, kostenpflichtig): Claude-API von Anthropic über das Anthropic TypeScript SDK (Apache-2.0).
   Preise: https://platform.claude.com/docs/en/about-claude/pricing
 - Produktdaten: Open Food Facts (https://world.openfoodfacts.org), Datenbank unter ODbL, Inhalte unter DbCL.
 - Referenzwerte: DGE/ÖGE-Referenzwerte für die Nährstoffzufuhr; Konsensuspapier Zucker DAG/DDG/DGE 2018;
