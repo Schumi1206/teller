@@ -395,3 +395,8 @@ details.micros > summary h3 { margin: 0; }
 .step-btn:active { background: var(--surface-2); }
 .stepper input { width: 56px; text-align: center; padding: 8px 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
 input.piece-g { flex: none; width: 64px; text-align: right; padding: 4px 6px; }
+
+/* Kein Doppeltipp-Zoom (z. B. schnelles Tippen auf +/−). Zwei-Finger-Zoom bleibt möglich (Barrierefreiheit). */
+html, body, button, a, label, input, select, textarea, .chip, .seg button { touch-action: manipulation; }
+/* iOS zoomt beim Antippen von Eingabefeldern unter 16 px automatisch hinein */
+input[type=text], input[type=password], input[type=number], input[type=search], input[type=date], input[type=time], select, textarea { font-size: max(16px, 1em); }
