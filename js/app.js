@@ -16,6 +16,7 @@ import {
 import * as recognizer from './recognizer.js';
 import * as online from './online.js';
 import * as off from './off.js';
+import * as scanner from './scanner.js';
 
 // ---------------------------------------------------------------- Zustand
 const state = {
@@ -993,12 +994,61 @@ function offSectionHTML(q) {
   if (o.q === q && o.status === 'loading') return `${head}<div class="row small" style="padding:8px 2px"><span class="spinner"></span> Suche online…</div>`;
   if (o.q === q && o.status === 'done') {
     const approx = o.results.length && o.results[0].approx;
-    return `${head}${approx ? '<div class="tiny muted" style="margin:0 2px 4px">Keine exakten Treffer – ähnliche Produkte (auf Marke achten):</div>' : ''}${o.results.length ? o.results.map(offRowHTML).join('') : '<div class="notice">Online nichts gefunden. Versuche weniger oder andere Wörter (z. B. nur den Produktnamen) oder den Barcode.</div>'}
+    const none = isBarcode(q)
+      ? `<div class="notice">Dieser Barcode ist (noch) nicht in Open Food Facts. Lege das Produkt mit den Werten von der Packung an – mit Barcode, dann findet der Scanner es beim nächsten Mal sofort, auch offline.<div style="margin-top:8px"><button class="btn small primary" data-action="custom-new-pick">＋ Produkt mit diesem Barcode anlegen</button></div></div>`
+      : '<div class="notice">Online nichts gefunden. Versuche weniger oder andere Wörter (z. B. nur den Produktnamen) oder den Barcode.</div>';
+    return `${head}${approx ? '<div class="tiny muted" style="margin:0 2px 4px">Keine exakten Treffer – ähnliche Produkte (auf Marke achten):</div>' : ''}${o.results.length ? o.results.map(offRowHTML).join('') : none}
       <p class="tiny muted" style="margin:4px 2px">Packungsangaben aus <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (ODbL), von Freiwilligen erfasst – nicht amtlich geprüft. Ausgewählte Produkte werden gespeichert und sind danach auch offline auffindbar.</p>`;
   }
   if (o.q === q && o.status === 'error') return `${head}<div class="notice warn">${esc(o.error)} <button class="btn small" data-action="off-search">Nochmal</button></div>`;
-  const code = /^\d{8,14}$/.test(q);
+  const code = isBarcode(q);
   return `<button class="btn block" data-action="off-search">🌐 ${code ? 'Barcode' : 'Markenprodukt'} online suchen (Open Food Facts)</button>`;
+}
+
+// ---------- Barcode
+const isBarcode = (q) => /^\d{8,14}$/.test(String(q || '').trim());
+const stripZeros = (c) => String(c || '').replace(/^0+/, '');
+/** Gespeichertes Produkt / eigenes Lebensmittel mit diesem Barcode (funktioniert offline). */
+function findByBarcode(code) {
+  return getFood(`off-${code}`) || allFoods().find((f) => f.code && stripZeros(f.code) === stripZeros(code)) || null;
+}
+function choose(f, amount) {
+  const cb = state.pickerCb;
+  closePicker();
+  if (cb && f) cb(f, amount);
+}
+
+async function scanBarcode() {
+  const r = await scanner.scan();
+  const inp = $('#pickerInput');
+  if (!r || $('#picker').hidden) return;
+  if (r.type) {
+    inp.setAttribute('inputmode', 'numeric');
+    inp.addEventListener('blur', () => inp.removeAttribute('inputmode'), { once: true });
+    inp.value = '';
+    renderPickerResults('');
+    return inp.focus();
+  }
+  const code = r.code;
+  inp.value = code;
+  const local = findByBarcode(code);
+  if (local) {
+    toast(`Gefunden: ${shortName(local.n)} – Menge prüfen`, 3000);
+    return choose(local);
+  }
+  renderPickerResults(code);
+  if (navigator.onLine === false) return toast('Offline – der Barcode kann erst mit Internet nachgeschlagen werden.', 4000);
+  await runOffSearch(code);
+  const o = state.off;
+  // Genau ein vollständiges Produkt zu diesem Barcode -> direkt übernehmen
+  if (!$('#picker').hidden && o.q === code && o.status === 'done' && o.results.length === 1) {
+    const p = o.results[0];
+    if (!p.approx && p.complete && stripZeros(p.code) === stripZeros(code)) {
+      const f = await saveOffProduct(p);
+      toast(`Gefunden: ${shortName(f.n)}${p.warn ? ' – ⚠ Werte prüfen' : ' – Menge prüfen'}`, 3500);
+      return choose(f);
+    }
+  }
 }
 
 async function runOffSearch(q) {
@@ -1035,8 +1085,10 @@ function renderPickerResults(q) {
   const query = q.trim();
   if (query) {
     const res = searchFoods(query);
+    const byCode = isBarcode(query) ? findByBarcode(query) : null;
+    if (byCode && !res.includes(byCode)) res.unshift(byCode);
     box.innerHTML = `${res.map((f) => resRowHTML(f)).join('')}
-      ${!res.length ? '<div class="notice">Lokal nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“), suche das Produkt online oder lege ein eigenes Lebensmittel an.</div>' : ''}
+      ${!res.length && !isBarcode(query) ? '<div class="notice">Lokal nichts gefunden. Versuche ein allgemeineres Wort (z. B. „Kuchen“ statt „Sachertorte“), suche das Produkt online oder lege ein eigenes Lebensmittel an.</div>' : ''}
       ${offSectionHTML(query)}
       <button class="btn block" data-action="custom-new-pick">＋ Eigenes Lebensmittel anlegen</button>`;
     return;
@@ -1070,6 +1122,7 @@ function customFormHTML(f = {}) {
       <div class="field full"><label for="cfName">Name</label><input id="cfName" type="text" required value="${esc(f.n || '')}" name="n" placeholder="z. B. Proteinriegel Marke X"></div>
       <div class="field"><label for="cfUnit">Bezug</label><select id="cfUnit" name="u"><option value="g" ${f.u !== 'ml' ? 'selected' : ''}>pro 100 g</option><option value="ml" ${f.u === 'ml' ? 'selected' : ''}>pro 100 ml</option></select></div>
       <div class="field"><label for="cfP">Portion (g/ml)</label><input id="cfP" type="number" inputmode="decimal" name="p" value="${f.p ?? 100}" min="1"></div>
+      <div class="field full"><label for="cfCode">Barcode (optional)</label><input id="cfCode" type="text" inputmode="numeric" autocomplete="off" name="code" value="${esc(f.code || '')}" placeholder="8–14 Ziffern unter dem Strichcode"><span class="tiny muted">Mit Barcode findet der Scanner das Produkt beim nächsten Mal sofort.</span></div>
       ${fields.map(([k, l]) => `<div class="field"><label for="cf_${k}">${l}</label><input id="cf_${k}" type="number" inputmode="decimal" step="any" min="0" name="${k}" value="${f[k] ?? ''}" ${k === 'k' ? 'required' : ''}></div>`).join('')}
       <div class="full row" style="gap:8px">
         <button type="submit" class="btn primary">Speichern</button>
@@ -1085,12 +1138,12 @@ function openCustomForm(food, context) {
   customFormContext = context;
   $('#picker').hidden = false;
   $('#pickerTitle').textContent = food?.id ? 'Lebensmittel bearbeiten' : 'Eigenes Lebensmittel';
-  $('#pickerInput').hidden = true;
+  $('#pickerSearch').hidden = true;
   $('#pickerResults').innerHTML = customFormHTML(food || {});
   setTimeout(() => $('#cfName')?.focus(), 50);
 }
 function closeCustomForm() {
-  $('#pickerInput').hidden = false;
+  $('#pickerSearch').hidden = false;
   $('#pickerTitle').textContent = 'Lebensmittel suchen';
   if (customFormContext === 'picker' && state.pickerCb) renderPickerResults($('#pickerInput').value);
   else closePicker();
@@ -1113,11 +1166,17 @@ async function submitCustomForm(form) {
     rec: false,
   };
   if (!f.n || f.k === null) return toast('Name und Energie sind Pflicht.');
+  const code = String(fd.get('code') || '').replace(/\s/g, '');
+  if (code) {
+    if (!isBarcode(code)) return toast('Der Barcode muss aus 8 bis 14 Ziffern bestehen.', 3500);
+    if (!off.validBarcode(code) && !confirm('Die Prüfziffer dieses Barcodes stimmt nicht – vermutlich ein Tippfehler. Trotzdem speichern?')) return;
+    f.code = code;
+  }
   await customFoods.put(f);
   addCustomToIndex(f);
   const ctx = customFormContext;
   const cb = state.pickerCb;
-  $('#pickerInput').hidden = false;
+  $('#pickerSearch').hidden = false;
   $('#pickerTitle').textContent = 'Lebensmittel suchen';
   customFormContext = null;
   if (ctx === 'picker' && cb) {
@@ -1258,13 +1317,10 @@ document.addEventListener('click', async (ev) => {
     case 'pick-off': {
       const p = state.off.results.find((x) => x.code === el.dataset.code);
       if (!p) return;
-      const f = await saveOffProduct(p);
-      const cb = state.pickerCb;
-      closePicker();
-      if (cb && f) cb(f);
-      return;
+      return choose(await saveOffProduct(p));
     }
     case 'off-search': return runOffSearch($('#pickerInput').value);
+    case 'scan': return scanBarcode();
     case 'ai-cancel':
       state.ai.abort?.abort();
       state.ai = { status: 'idle' };
@@ -1307,13 +1363,7 @@ document.addEventListener('click', async (ev) => {
       render();
       return toast('Schlüssel entfernt');
     }
-    case 'pick': {
-      const f = getFood(el.dataset.id);
-      const cb = state.pickerCb;
-      closePicker();
-      if (cb && f) cb(f, el.dataset.amount ? Number(el.dataset.amount) : undefined);
-      return;
-    }
+    case 'pick': return choose(getFood(el.dataset.id), el.dataset.amount ? Number(el.dataset.amount) : undefined);
     case 'fav': {
       const id = el.dataset.id;
       if (state.favs.has(id)) state.favs.delete(id);
@@ -1349,7 +1399,10 @@ document.addEventListener('click', async (ev) => {
       $('#sheetBody').scrollTop = 0;
       return toast('Kopie für heute – prüfen und speichern');
     }
-    case 'custom-new-pick': return openCustomForm({ n: $('#pickerInput').value }, 'picker');
+    case 'custom-new-pick': {
+      const v = $('#pickerInput').value.trim();
+      return openCustomForm(isBarcode(v) ? { code: v } : { n: v }, 'picker');
+    }
     case 'custom-new': return openCustomForm({}, 'profile');
     case 'custom-edit': return openCustomForm(getFood(el.dataset.id), 'profile');
     case 'custom-cancel': return closeCustomForm();

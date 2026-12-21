@@ -16,6 +16,12 @@ Daten bleiben auf dem Gerät: kein Konto, kein eigener Server. Fotos verlassen d
   Optional (kostenpflichtig) lässt sich stattdessen Claude von Anthropic verwenden.
 - **Online-Produktsuche** (Open Food Facts): in der Suche „Online suchen“ oder einen Barcode (EAN) eintippen.
   Übernommene Produkte werden lokal gespeichert und sind danach auch offline in der Suche.
+- **Barcode-Scanner mit der Kamera** (Suche → „Scannen“): EAN-13/EAN-8/UPC. Die Erkennung läuft auf dem Gerät –
+  mit der eingebauten Barcode-Erkennung des Browsers (Chrome auf Android) bzw. mit ZXing als WebAssembly
+  (iPhone/Safari, Firefox); das Kamerabild verlässt das Gerät nicht. Ein Treffer wird in Open Food Facts
+  nachgeschlagen und direkt übernommen. Schon gespeicherte Produkte findet der Scanner auch offline.
+  Unbekannte Barcodes lassen sich mit den Werten von der Packung als eigenes Produkt (mit Barcode) anlegen.
+  Ersatzwege: „Foto vom Barcode“ und „Nummer eintippen“.
 - **Foto-Erkennung auf dem Gerät** (Offline-Ersatz): CLIP ViT-B/16 (OpenAI, MIT-Lizenz) als int8-ONNX-Modell
   (84 MB) über ONNX Runtime Web (WASM). Zero-Shot-Vergleich mit 673 Gerichten/Lebensmitteln.
   Ca. 0,6–0,9 s pro Foto im Desktop-Chromium (gemessen); am Handy vermutlich langsamer (nicht gemessen).
@@ -193,6 +199,9 @@ js/recognizer.js                 CLIP-Erkennung (ONNX Runtime Web)
 js/online.js                     Einstellungen Online-Analyse; Claude (Werkzeuge: Datenbank, Open Food Facts)
 js/gemini.js                     Online-Analyse mit Google Gemini (Gratis-Kontingent), Modellwahl, Fehler
 js/off.js                        Open-Food-Facts-Abfragen, Plausibilitätsprüfung
+js/scanner.js                    Barcode-Scanner (Kamera, Foto, eingebaute Erkennung oder ZXing)
+js/vendor/barcode-detector.mjs   barcode-detector + zxing-wasm, gebündelt (MIT; npm run vendor-barcode)
+js/vendor/zxing_reader.wasm      ZXing-C++ als WebAssembly (Apache-2.0), wird nur ohne eingebaute Erkennung geladen
 js/vendor/anthropic-sdk.mjs      Anthropic TypeScript SDK, gebündelt (Apache-2.0; npm run vendor-sdk)
 js/store.js                      IndexedDB / localStorage, Export/Import
 js/body.js                       Gewichtstrend, 7-Tage-Schnitt, Zielkorridor
@@ -225,6 +234,7 @@ Neue Rezepte/Portionsregeln: in `tools/build_foods.py` (`RECIPES`, `PORTION_RULE
   Abrechnung: https://ai.google.dev/gemini-api/docs/billing, Bedingungen: https://ai.google.dev/gemini-api/terms
 - Online-Analyse (optional, kostenpflichtig): Claude-API von Anthropic über das Anthropic TypeScript SDK (Apache-2.0).
   Preise: https://platform.claude.com/docs/en/about-claude/pricing
+- Barcode-Erkennung: barcode-detector und zxing-wasm (beide Ze-Zheng Wu, MIT) mit ZXing-C++ (Apache-2.0).
 - Produktdaten: Open Food Facts (https://world.openfoodfacts.org), Datenbank unter ODbL, Inhalte unter DbCL.
 - Referenzwerte: DGE/ÖGE-Referenzwerte für die Nährstoffzufuhr; Konsensuspapier Zucker DAG/DDG/DGE 2018;
   DGE-Stellungnahme Speisesalz 2016.

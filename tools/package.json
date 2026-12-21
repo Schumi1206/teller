@@ -8,11 +8,13 @@
     "embeddings": "node build_embeddings.mjs",
     "model": "sh fetch_model.sh",
     "vendor": "mkdir -p ../js/vendor/ort && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm ../js/vendor/ort/",
-    "vendor-sdk": "esbuild anthropic-entry.mjs --bundle --format=esm --platform=browser --target=es2020 --minify --legal-comments=eof \"--banner:js=/*! @anthropic-ai/sdk (gebündelt) – Apache-2.0, siehe anthropic-sdk-LICENSE.txt – https://github.com/anthropics/anthropic-sdk-typescript */\" --outfile=../js/vendor/anthropic-sdk.mjs && cp node_modules/@anthropic-ai/sdk/LICENSE ../js/vendor/anthropic-sdk-LICENSE.txt"
+    "vendor-sdk": "esbuild anthropic-entry.mjs --bundle --format=esm --platform=browser --target=es2020 --minify --legal-comments=eof \"--banner:js=/*! @anthropic-ai/sdk (gebündelt) – Apache-2.0, siehe anthropic-sdk-LICENSE.txt – https://github.com/anthropics/anthropic-sdk-typescript */\" --outfile=../js/vendor/anthropic-sdk.mjs && cp node_modules/@anthropic-ai/sdk/LICENSE ../js/vendor/anthropic-sdk-LICENSE.txt",
+    "vendor-barcode": "esbuild barcode-entry.mjs --bundle --format=esm --platform=browser --target=es2020 --minify --legal-comments=eof \"--banner:js=/*! barcode-detector + zxing-wasm (gebündelt) – MIT, ZXing-C++ Apache-2.0, siehe barcode-LICENSE.txt – https://github.com/Sec-ant/barcode-detector */\" --outfile=../js/vendor/barcode-detector.mjs && cp node_modules/zxing-wasm/dist/reader/zxing_reader.wasm ../js/vendor/ && (echo '== barcode-detector =='; cat node_modules/barcode-detector/LICENSE; echo; echo '== zxing-wasm =='; cat node_modules/zxing-wasm/LICENSE; echo; echo '== zxing-cpp (im WebAssembly enthalten) =='; echo 'Apache License 2.0 – https://github.com/zxing-cpp/zxing-cpp/blob/master/LICENSE') > ../js/vendor/barcode-LICENSE.txt"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
     "@huggingface/transformers": "^4.3.2",
+    "barcode-detector": "^3.2.6",
     "esbuild": "^0.28.2",
     "onnxruntime-web": "1.31.1"
   }
