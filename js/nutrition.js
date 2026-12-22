@@ -45,8 +45,13 @@ export const MICROS = [
 ];
 export const MICRO_KEYS = MICROS.map((n) => n.key);
 
+// Flüssigkeit = Wasser aus Getränken UND Speisen (Spalte "Wasser" der Datenbank, g ≈ ml).
+// Sollwert: EFSA 2010, angemessene Gesamtwasserzufuhr (Getränke + Lebensmittel) 2,5 l (Männer) bzw. 2,0 l (Frauen)
+// bei gemäßigter Temperatur und mittlerer Aktivität (PAL 1,6). Ohne das im Stoffwechsel gebildete Oxidationswasser.
+export const FLUID = { key: 'wa', label: 'Flüssigkeit', unit: 'ml', kind: 'min' };
+
 /** Alle Nährstoffe, die pro Lebensmittel gespeichert und summiert werden. */
-export const NUTRIENT_KEYS = [...NUTRIENTS.map((n) => n.key), ...MICRO_KEYS];
+export const NUTRIENT_KEYS = [...NUTRIENTS.map((n) => n.key), FLUID.key, ...MICRO_KEYS];
 
 /** Mikronährstoff-Referenzwerte nach Geschlecht/Alter (divers: Mittel aus m und w). */
 export function microTargets(p) {
@@ -166,6 +171,7 @@ export function computeTargets(p) {
     sf: Math.round((kcal * 0.1) / 9),
     su: Math.round((kcal * 0.1) / 4),
     sa: 6,
+    wa: p.sex === 'm' ? 2500 : p.sex === 'w' ? 2000 : 2250,
     ...microTargets(p),
   };
   const auto = { ...t };
@@ -205,6 +211,7 @@ export const TARGET_NOTES = {
   sf: 'Höchstens 10 % der Energie.',
   su: 'Grenze < 10 % der Energie gilt für FREIE Zucker. Die Datenbank kennt nur Gesamtzucker (inkl. Obst/Milch) – der Balken überzeichnet daher eher.',
   sa: 'DGE: Orientierungswert bis 6 g Speisesalz pro Tag.',
+  wa: 'EFSA: angemessene Gesamtwasserzufuhr 2,5 l (Männer) bzw. 2,0 l (Frauen) pro Tag – aus Getränken UND Speisen, bei gemäßigter Temperatur und mittlerer Aktivität. Bei Hitze, Sport oder Fieber mehr. Gezählt wird der Wassergehalt laut Datenbank (z. B. Gurke 96 %, Nudeln gekocht ca. 65 %). Bei Getränken ohne Angabe schätzt die App: 100 ml minus Nährstoffe.',
   mg: 'DGE/ÖGE-Schätzwert: 350 mg (Männer) bzw. 300 mg (Frauen). Phytat aus Vollkorn und Hülsenfrüchten kann die Aufnahme senken.',
   zn: 'DGE/ÖGE: 14 mg (Männer) bzw. 8 mg (Frauen) bei mittlerer Phytatzufuhr. Viel Vollkorn/Hülsenfrüchte und wenig Fleisch: eher 16 bzw. 10 mg; wenig davon: 11 bzw. 7 mg – bei Bedarf eigenen Wert im Profil eintragen.',
   vd: 'DGE/ÖGE-Schätzwert 20 µg gilt, wenn der Körper KEIN Vitamin D selbst bildet. Normalerweise stammt der Großteil aus Sonnenlicht auf der Haut – über Essen allein erreicht man den Wert kaum. Ob du genug hast, zeigt nur eine Blutmessung (25-OH-D).',
@@ -224,11 +231,20 @@ export function emptyTotals() {
   return o;
 }
 
+/** Wasser pro 100: aus der Datenbank, sonst bei Getränken (ml) geschätzt als 100 minus Nährstoffe. */
+export function waterPer100(item) {
+  const p = item.per100 || {};
+  if (p.wa !== null && p.wa !== undefined) return p.wa;
+  if (item.unit !== 'ml') return null;
+  const dry = ['pr', 'f', 'ch', 'fi', 'sa'].reduce((a, k) => a + (Number(p[k]) || 0), 0) + (Number(p.al) || 0);
+  return Math.max(0, Math.min(100, 100 - dry));
+}
+
 export function itemNutrients(item) {
   const factor = item.amount / 100;
   const o = {};
   for (const k of NUTRIENT_KEYS) {
-    const v = item.per100?.[k];
+    const v = k === 'wa' ? waterPer100(item) : item.per100?.[k];
     o[k] = v === null || v === undefined ? null : v * factor;
   }
   return o;

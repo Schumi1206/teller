@@ -95,6 +95,16 @@ Suchbegriffe bzw. Barcodes von Markenprodukten an Open Food Facts. Profil, Tageb
 aber nicht für eine App, die andere mit deinem Schlüssel nutzen. Gib das Gerät bzw. den Browser-Speicher
 nicht weiter; bei Verdacht den Schlüssel in der Console löschen. Das Ausgabenlimit begrenzt den möglichen Schaden.
 
+## Aufschlüsselung & Flüssigkeit
+
+- **Balken antippen** (Energie, Nährstoffe, Mikronährstoffe, Flüssigkeit): Liste der Lebensmittel des Tages –
+  und eingenommener Nahrungsergänzung – mit Menge und Anteil an der Summe; Posten ohne Angabe werden genannt.
+- **Flüssigkeit**: Summe des Wassergehalts aller Speisen und Getränke (Spalte „Wasser“ der Schweizer
+  Nährwertdatenbank, 1 g ≈ 1 ml). Bei Getränken ohne Angabe (z. B. Open-Food-Facts-Produkte): 100 ml minus
+  Nährstoffe (Schätzung). Sollwert nach **EFSA 2010**: angemessene Gesamtwasserzufuhr aus Getränken *und*
+  Lebensmitteln 2,5 l (Männer) bzw. 2,0 l (Frauen) bei gemäßigter Temperatur und mittlerer Aktivität; im Profil
+  überschreibbar. Schnellknöpfe „＋ Glas Wasser 250 ml“ / „＋ Flasche 500 ml“ legen einen Eintrag „Wasser“ an.
+
 ## Menge: Portionen oder Stück
 
 Jede Komponente lässt sich in **Portionen** (½, 1, 2 oder mit −/+ in halben Schritten, beliebige Zahl eintippbar)

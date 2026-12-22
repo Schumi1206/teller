@@ -1,6 +1,6 @@
 // Teller – App-Logik (Vanilla JS, keine Build-Schritte nötig).
 import {
-  NUTRIENTS, NUTRIENT_KEYS, MICROS, MICRO_KEYS, PAL_LEVELS, GOALS, DEFAULT_PROFILE, targetNotes, goalOf,
+  NUTRIENTS, NUTRIENT_KEYS, MICROS, MICRO_KEYS, FLUID, PAL_LEVELS, GOALS, DEFAULT_PROFILE, targetNotes, goalOf,
   computeTargets, dayTotals, mealTotals, itemNutrients, fmt, meterState, proteinPerKg,
 } from './nutrition.js';
 import {
@@ -145,8 +145,10 @@ function meterHTML(n, value, target, unknown, opts = {}) {
   else rest = n.kind === 'min' ? `+${fmt(value - target, n.unit)} ${n.unit}` : `${fmt(value - target, n.unit)} ${n.unit} über Ziel`;
   const open = state.openNotes.has(n.key);
   const label = `${n.label}: ${fmt(value, n.unit)} von ${kindWord} ${fmt(target, n.unit)} ${n.unit}, ${st.label}`;
+  const tap = !!opts.tap;
+  const brk = tap && state.openBreak === n.key;
   return `
-  <div class="meter kind-${n.kind} state-${st.state}" role="meter" aria-valuemin="0" aria-valuemax="${Math.round(target)}" aria-valuenow="${Math.round(value)}" aria-label="${esc(label)}">
+  <div class="meter kind-${n.kind} state-${st.state}${tap ? ' tappable' : ''}" role="meter" aria-valuemin="0" aria-valuemax="${Math.round(target)}" aria-valuenow="${Math.round(value)}" aria-label="${esc(label)}"${tap ? ` data-action="breakdown" data-key="${n.key}" tabindex="0" aria-expanded="${brk}" title="Antippen: woraus sich der Wert zusammensetzt"` : ''}>
     ${opts.compact ? '' : `<div class="meter-name">${esc(n.label)}
       <button class="info-btn" data-action="note" data-key="${n.key}" aria-expanded="${open}" aria-label="Erklärung zu ${esc(n.label)}">ⓘ</button>
     </div>
@@ -155,16 +157,101 @@ function meterHTML(n, value, target, unknown, opts = {}) {
     <div class="meter-status">${st.icon ? `<span class="badge" aria-hidden="true">${st.icon}</span>` : ''}<span>${esc(st.icon ? st.label + ' · ' : '')}${esc(rest)}</span>
       ${unknown ? `<span class="unknown-hint">· Werte teils unbekannt</span>` : ''}</div>
     ${open && !opts.compact ? `<div class="meter-note">${esc(targetNotes(state.profile)[n.key])}</div>` : ''}
+    ${brk ? breakdownHTML(n, value) : ''}
   </div>`;
+}
+
+/** Aufschlüsselung eines Balkens: welche Lebensmittel (und Präparate) des Tages wie viel beitragen. */
+function breakdownHTML(n, total) {
+  const rows = (state.dayItems || []).map((x) => ({ ...x, v: x.values[n.key] }));
+  const known = rows.filter((r) => r.v !== null && r.v > 0).sort((a, b) => b.v - a.v);
+  const unknown = rows.filter((r) => r.v === null);
+  const pct = (v) => (total > 0 ? Math.round((v / total) * 100) : 0);
+  const line = (r) => `<li><span class="bd-name">${esc(r.label)}<br><span class="tiny muted">${esc(r.sub)}</span></span>
+      <span class="bd-val">${fmt(r.v, n.unit)} ${esc(n.unit)}<span class="tiny muted"> · ${pct(r.v)} %</span></span>
+      <span class="bd-bar" aria-hidden="true"><i style="width:${pct(r.v)}%"></i></span></li>`;
+  const MAX = 10;
+  const rest = known.slice(MAX);
+  const restSum = rest.reduce((a, r) => a + r.v, 0);
+  return `<div class="breakdown">
+    ${known.length
+      ? `<ul>${known.slice(0, MAX).map(line).join('')}${rest.length ? `<li><span class="bd-name muted">${rest.length} weitere</span><span class="bd-val">${fmt(restSum, n.unit)} ${esc(n.unit)}<span class="tiny muted"> · ${pct(restSum)} %</span></span></li>` : ''}</ul>`
+      : `<p class="tiny muted" style="margin:0">Heute noch nichts${rows.length ? ' mit diesem Nährstoff' : ''} eingetragen.</p>`}
+    ${unknown.length ? `<p class="tiny muted" style="margin:6px 0 0">Ohne Angabe (nicht mitgezählt): ${unknown.map((r) => esc(r.label)).join(', ')}</p>` : ''}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- Flüssigkeit
+const WATER_ID = '47'; // Trinkwasser (Mittelwert Schweiz)
+const litre = (ml) => (ml / 1000).toLocaleString('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+function fluidCardHTML(list, tot, t) {
+  const drinks = list.reduce((a, m) => a + (m.items || []).filter((i) => i.unit === 'ml').reduce((b, i) => b + (itemNutrients(i).wa || 0), 0), 0);
+  const total = tot.wa;
+  const food = Math.max(0, total - drinks);
+  const water = (list.find((m) => m.id === `water-${state.date}`)?.items || []).reduce((a, i) => a + Number(i.amount || 0), 0);
+  const missing = Math.max(0, t.wa - total);
+  return `<div class="card fluid-card">
+    <div class="row between"><h3 style="margin:0">💧 Flüssigkeit</h3><button class="info-btn" data-action="note" data-key="wa" aria-label="Erklärung zu Flüssigkeit">ⓘ</button></div>
+    <div class="hero" style="margin-top:8px"><span class="hero-value">${litre(total)}</span><span class="hero-unit">l von ${litre(t.wa)} l</span></div>
+    <div class="hero-sub">${missing > 0 ? `noch <b>${litre(missing)} l</b> bis zum Tagessoll` : '<b>Tagessoll erreicht</b> ✓'} · Getränke ${litre(drinks)} l · aus Speisen ${litre(food)} l${tot.unknown.has('wa') ? ' · <span class="unknown-hint">Werte teils unbekannt</span>' : ''}</div>
+    ${meterHTML(FLUID, total, t.wa, tot.unknown.has('wa'), { compact: true, tap: true })}
+    ${state.openNotes.has('wa') ? `<div class="meter-note" style="margin-top:8px">${esc(targetNotes(state.profile).wa)}</div>` : ''}
+    <div class="chips" style="margin-top:10px">
+      <button class="chip" data-action="water" data-ml="250">＋ Glas Wasser 250 ml</button>
+      <button class="chip" data-action="water" data-ml="500">＋ Flasche 500 ml</button>
+      ${water > 0 ? `<button class="chip" data-action="water" data-ml="-250" aria-label="250 ml Wasser abziehen">− 250 ml</button>` : ''}
+    </div>
+    ${water > 0 ? `<p class="tiny muted" style="margin:6px 0 0">Davon Wasser über die Schnellknöpfe: ${litre(water)} l</p>` : ''}
+  </div>`;
+}
+
+/** Wasser schnell eintragen: ein Eintrag „Wasser“ pro Tag, Menge wird addiert. */
+async function addWater(ml) {
+  const food = getFood(WATER_ID);
+  if (!food) return toast('Trinkwasser nicht in der Datenbank gefunden.');
+  const id = `water-${state.date}`;
+  let m = await mealStore.get(id);
+  if (!m) {
+    if (ml <= 0) return;
+    const now = new Date();
+    const ts = state.date === localDate() ? now.toISOString() : new Date(state.date + 'T12:00:00').toISOString();
+    m = { id, date: state.date, ts, slot: 'Snack', title: 'Wasser', items: [itemFromFood(food, 0)], photo: null, embedding: null, recogTop: null, note: '' };
+  }
+  const it = m.items[0];
+  it.amount = Math.max(0, Number(it.amount || 0) + ml);
+  m.updated = new Date().toISOString();
+  if (it.amount <= 0) await mealStore.delete(id);
+  else await mealStore.put(m);
+  requestPersistence();
+  await render();
+  toast(ml > 0 ? `+${ml} ml Wasser` : `${ml} ml Wasser`, 1500);
+}
+
+/** Einzelposten des Tages für die Aufschlüsselung. */
+function dayItemsOf(list, suppList) {
+  const out = [];
+  for (const m of list) {
+    for (const it of m.items || []) {
+      out.push({ label: shortName(it.name), sub: `${m.slot} · ${fmt(it.amount, 'g')} ${it.unit}`, values: itemNutrients(it) });
+    }
+  }
+  for (const x of suppList) {
+    if (!supps.takenOn(x, state.date)) continue;
+    const values = Object.fromEntries(NUTRIENT_KEYS.map((k) => [k, MICRO_KEYS.includes(k) ? supps.dailyAmount(x, k) : 0]));
+    out.push({ label: `💊 ${x.name}`, sub: 'Nahrungsergänzung', values });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- Heute
 /** Mahlzeiten von vor dem Mikronährstoff-Update: fehlende Werte aus der Datenbank ergänzen (nur Anzeige). */
+const BACKFILL_KEYS = [...MICRO_KEYS, 'wa'];
 function withMicros(list) {
   for (const m of list) for (const it of m.items || []) {
-    if (!it.per100 || !it.foodId || MICRO_KEYS.every((k) => k in it.per100)) continue;
+    if (!it.per100 || !it.foodId || BACKFILL_KEYS.every((k) => k in it.per100)) continue;
     const f = getFood(it.foodId);
-    if (f) for (const k of MICRO_KEYS) if (!(k in it.per100)) it.per100[k] = f[k] ?? null;
+    if (f) for (const k of BACKFILL_KEYS) if (!(k in it.per100)) it.per100[k] = f[k] ?? null;
   }
   return list;
 }
@@ -178,6 +265,7 @@ async function renderToday() {
   const suppList = supps.loadSupps().filter((x) => supps.scheduledOn(x, state.date));
   const suppTot = supps.suppTotals(suppList, state.date);
   for (const k of MICRO_KEYS) tot[k] += suppTot[k];
+  state.dayItems = dayItemsOf(list, suppList);
   const { targets: t } = targets();
   const energy = NUTRIENTS[0];
   const kcal = tot.k;
@@ -218,12 +306,13 @@ async function renderToday() {
       <div class="row between"><h3 style="margin:0">Energie</h3><button class="info-btn" data-action="note" data-key="k" aria-label="Erklärung zu Energie">ⓘ</button></div>
       <div class="hero" style="margin-top:8px"><span class="hero-value">${fmt(kcal, 'kcal')}</span><span class="hero-unit">kcal</span></div>
       <div class="hero-sub">${remaining >= 0 ? `noch <b>${fmt(remaining, 'kcal')} kcal</b> von ${fmt(t.k, 'kcal')}` : `<b>${fmt(-remaining, 'kcal')} kcal</b> über dem Ziel von ${fmt(t.k, 'kcal')}`}</div>
-      ${meterHTML(energy, kcal, t.k, tot.unknown.has('k'), { compact: true })}
+      ${meterHTML(energy, kcal, t.k, tot.unknown.has('k'), { compact: true, tap: true })}
     </div>
+    ${fluidCardHTML(list, tot, t)}
     <div class="card">
       <h3>Nährstoffe</h3>
       <div class="meters">
-        ${NUTRIENTS.slice(1).map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key))).join('')}
+        ${NUTRIENTS.slice(1).map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key), { tap: true })).join('')}
       </div>
     </div>
     <details class="card micros" id="microsCard"${localStorage.getItem(MICRO_OPEN_KEY) === '1' ? ' open' : ''}>
@@ -231,7 +320,7 @@ async function renderToday() {
       ${suppTodayHTML(suppList, suppTot)}
       <p class="tiny muted" style="margin:8px 0 12px">Mindestmengen nach DGE/ÖGE, angepasst an dein Profil – eigene Werte im Profil unter „Tagesziele“. Nur Lebensmittel aus der Datenbank liefern diese Werte; KI-Schätzungen und die meisten Online-Produkte nicht.</p>
       <div class="meters">
-        ${MICROS.map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key))).join('')}
+        ${MICROS.map((n) => meterHTML(n, tot[n.key], t[n.key], tot.unknown.has(n.key), { tap: true })).join('')}
       </div>
     </details>
     ${mealsHTML}
@@ -481,7 +570,7 @@ async function renderProfile() {
     <table class="targets">
       <thead><tr><th>Nährstoff</th><th class="num">Auto</th><th class="num">Eigener Wert</th></tr></thead>
       <tbody>
-      ${NUTRIENTS.map((n) => `<tr>
+      ${[...NUTRIENTS, FLUID].map((n) => `<tr>
         <td>${esc(n.label)}<br><span class="tiny muted">${n.kind === 'max' ? 'Obergrenze' : n.kind === 'min' ? 'Mindestmenge' : 'Richtwert'}${n.key === 'pr' ? ` · ${proteinPerKg(p).toFixed(1).replace('.', ',')} g/kg` : ''}${n.key === 'ch' && goal.sport ? ' · Rest der Energie' : ''}${n.key === 'f' && goal.fatShare ? ` · ${Math.round(goal.fatShare * 100)} % der Energie` : ''}</span></td>
         <td class="num">${fmt(auto[n.key], n.unit)} ${n.unit}</td>
         <td class="num"><input type="number" inputmode="decimal" step="any" min="0" placeholder="auto" value="${p.overrides?.[n.key] ?? ''}" data-override="${n.key}" aria-label="Eigener Wert ${esc(n.label)}"></td></tr>`).join('')}
@@ -1720,6 +1809,11 @@ document.addEventListener('click', async (ev) => {
       closeCustomForm();
       return render();
     }
+    case 'water': return addWater(Number(el.dataset.ml));
+    case 'breakdown':
+      if (ev.target.closest('.breakdown, .info-btn')) return; // Klick in die Liste schließt nicht
+      state.openBreak = state.openBreak === el.dataset.key ? null : el.dataset.key;
+      return render();
     case 'goto-supp': return setTab('profile', 'suppCard');
     case 'supp-photo': return $('#fileSupp').click();
     case 'supp-new': state.suppEdit = { per: 'day', amounts: {} }; return render();
@@ -1965,6 +2059,10 @@ document.addEventListener('submit', (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches?.('.meter.tappable')) {
+    ev.preventDefault();
+    return ev.target.click();
+  }
   if (ev.key === 'Enter' && ev.target.id === 'pickerInput') {
     ev.preventDefault();
     return runOffSearch(ev.target.value);

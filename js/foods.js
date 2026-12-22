@@ -210,7 +210,7 @@ export function variantsOf(food) {
 
 export function per100Of(food) {
   const o = {};
-  for (const k of ['k', 'pr', 'f', 'sf', 'ch', 'su', 'fi', 'sa', 'mg', 'zn', 'vd', 'ca', 'fe', 'io', 'b12', 'fo']) o[k] = food[k] ?? null;
+  for (const k of ['k', 'pr', 'f', 'sf', 'ch', 'su', 'fi', 'sa', 'wa', 'mg', 'zn', 'vd', 'ca', 'fe', 'io', 'b12', 'fo']) o[k] = food[k] ?? null;
   return o;
 }
 

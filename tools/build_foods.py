@@ -40,11 +40,12 @@ en_by_id = {r[0]: r for r in en_rows[1:]}
 
 COL = {
     "kcal": 11, "fat": 14, "sfa": 17, "carb": 29, "sugar": 32,
-    "fiber": 38, "prot": 41, "salt": 44, "alc": 47,
+    "fiber": 38, "prot": 41, "salt": 44, "alc": 47, "water": 50,
     # Mikronährstoffe
     "b12": 77, "fol": 83, "vitd": 92, "ca": 107, "mg": 110, "fe": 116, "io": 119, "zn": 122,
 }
 assert H[11].startswith("Energie, Kalorien") and H[44].startswith("Salz")
+assert H[50].startswith("Wasser") or H[50].startswith("Water")
 assert H[92].startswith("Vitamin D") and H[110].startswith("Magnesium") and H[122].startswith("Zink")
 assert H[77].startswith("Vitamin B12") and H[83].startswith("Folat") and H[107].startswith("Calcium")
 assert H[116].startswith("Eisen") and H[119].startswith("Jod")
@@ -170,7 +171,7 @@ for r in de_rows[1:]:
         "syn": unq(r[4]) or None,
         "k": vals["kcal"], "pr": vals["prot"], "f": vals["fat"], "sf": vals["sfa"],
         "ch": vals["carb"], "su": vals["sugar"], "fi": vals["fiber"], "sa": vals["salt"],
-        "al": vals["alc"],
+        "al": vals["alc"], "wa": vals["water"],
         "mg": vals["mg"], "zn": vals["zn"], "vd": vals["vitd"], "ca": vals["ca"], "fe": vals["fe"],
         "io": vals["io"], "b12": vals["b12"], "fo": vals["fol"],
         "rec": bool(rec),
@@ -290,7 +291,7 @@ def find(ref):
     raise SystemExit(f"Zutat nicht gefunden: {ref!r}")
 
 
-NUTR = ["k", "pr", "f", "sf", "ch", "su", "fi", "sa", "al", "mg", "zn", "vd", "ca", "fe", "io", "b12", "fo"]
+NUTR = ["k", "pr", "f", "sf", "ch", "su", "fi", "sa", "al", "wa", "mg", "zn", "vd", "ca", "fe", "io", "b12", "fo"]
 for rid, name, en, cat, items, syn in RECIPES:
     resolved = []
     total = 0.0

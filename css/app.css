@@ -402,3 +402,17 @@ html, body, button, a, label, input, select, textarea, .chip, .seg button { touc
 input[type=text], input[type=password], input[type=number], input[type=search], input[type=date], input[type=time], select, textarea { font-size: max(16px, 1em); }
 .supp-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
 .supp-photo .notice { flex-basis: 100%; }
+
+/* Antippbare Balken + Aufschlüsselung */
+.meter.tappable { cursor: pointer; border-radius: 10px; margin: -4px -6px; padding: 4px 6px; }
+.meter.tappable:hover { background: var(--surface-2); }
+.meter.tappable[aria-expanded="true"] { background: var(--surface-2); }
+.breakdown { grid-column: 1 / -1; margin-top: 6px; cursor: default; }
+.breakdown ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.breakdown li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 13px; }
+.bd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.bd-bar { grid-column: 1 / -1; height: 4px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.bd-bar i { display: block; height: 100%; border-radius: 999px; background: var(--fill); }
+.fluid-card .meter-status { display: none; }
+.breakdown li { align-items: end; }

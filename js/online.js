@@ -230,8 +230,9 @@ export const PER100 = {
   properties: {
     kcal: { type: 'number' }, protein: { type: 'number' }, fat: { type: 'number' }, sat_fat: { type: 'number' },
     carbs: { type: 'number' }, sugar: { type: 'number' }, fiber: { type: 'number' }, salt: { type: 'number' },
+    water: { type: 'number', description: 'water content in g per 100 g (drinks about 85–100)' },
   },
-  required: ['kcal', 'protein', 'fat', 'sat_fat', 'carbs', 'sugar', 'fiber', 'salt'],
+  required: ['kcal', 'protein', 'fat', 'sat_fat', 'carbs', 'sugar', 'fiber', 'salt', 'water'],
   additionalProperties: false,
 };
 
@@ -479,7 +480,7 @@ export function per100FromAI(p) {
   };
   return {
     k: v(p?.kcal, 950), pr: v(p?.protein, 100), f: v(p?.fat, 100), sf: v(p?.sat_fat, 100),
-    ch: v(p?.carbs, 100), su: v(p?.sugar, 100), fi: v(p?.fiber, 100), sa: v(p?.salt, 100),
+    ch: v(p?.carbs, 100), su: v(p?.sugar, 100), fi: v(p?.fiber, 100), sa: v(p?.salt, 100), wa: v(p?.water, 100),
   };
 }
 
