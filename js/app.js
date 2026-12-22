@@ -1279,7 +1279,14 @@ function renderPickerResults(q) {
 function suppCardHTML() {
   const list = supps.loadSupps().filter((x) => !x.until);
   const ed = state.suppEdit;
+  const rd = state.suppRead;
+  const photoBox = ed ? `<div class="supp-photo">
+      <button class="btn small" type="button" data-action="supp-photo" ${rd === 'busy' ? 'disabled' : ''}>📷 ${ed.fromPhoto ? 'Neues Foto vom Etikett' : 'Etikett fotografieren'}</button>
+      <span class="tiny muted">${rd === 'busy' ? esc(state.suppReadText || 'Etikett wird gelesen…') : 'Gemini liest Name und Tagesdosis aus der Nährwerttabelle (kostenlos).'}</span>
+      ${ed.fromPhoto ? `<div class="notice" style="margin-top:8px">Vom Etikett gelesen (${esc(ed.fromPhoto.modelLabel)}, Sicherheit ${esc(ed.fromPhoto.confidence)})${ed.fromPhoto.doseNote ? `: <b>${esc(ed.fromPhoto.doseNote)}</b>` : ''}. Bitte mit der Packung vergleichen und dann speichern.${ed.fromPhoto.notes ? `<br><span class="tiny">${esc(ed.fromPhoto.notes)}</span>` : ''}</div>` : ''}
+    </div>` : '';
   const form = ed ? `<form id="suppForm" class="supp-form">
+      ${photoBox}
       <div class="field"><label for="sName">Name</label><input id="sName" name="name" type="text" required maxlength="60" placeholder="z. B. Omega-3 Kapseln" value="${esc(ed.name || '')}"></div>
       <div class="field"><span class="lbl">Einnahme</span>${segHTML('suppper', [{ value: 'day', label: 'Täglich' }, { value: 'week', label: 'Wöchentlich' }], ed.per || 'day')}<input type="hidden" name="per" value="${ed.per || 'day'}"></div>
       <p class="tiny muted" style="margin:4px 0 6px">Gesamtmenge ${ed.per === 'week' ? 'pro Woche (wird auf 7 Tage verteilt)' : 'pro Tag'} laut Packung – z. B. 2 Kapseln à 250 mg EPA+DHA = 500 mg. Nur ausfüllen, was enthalten ist.</p>
@@ -1291,11 +1298,56 @@ function suppCardHTML() {
         ${ed.id ? `<button class="btn danger" type="button" data-action="supp-delete" data-id="${esc(ed.id)}" style="margin-left:auto">Entfernen</button>` : ''}</div>
     </form>` : '';
   return `<div class="card" id="suppCard">
-    <div class="row between"><h3 style="margin:0">Nahrungsergänzung</h3>${ed ? '' : '<button class="btn small" data-action="supp-new">＋ Neu</button>'}</div>
+    <div class="row between"><h3 style="margin:0">Nahrungsergänzung</h3>${ed ? '' : '<span class="row" style="gap:6px"><button class="btn small" data-action="supp-photo">📷 Per Foto</button><button class="btn small" data-action="supp-new">＋ Neu</button></span>'}</div>
     <p class="tiny muted" style="margin:6px 0 8px">Einmal anlegen – wird ab dann jeden Tag bei den Mikronährstoffen mitgezählt, ohne Foto oder Eintrag. Einzelne Tage kannst du auf „Heute“ abwählen.</p>
     ${form || (list.length ? list.map((x) => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--hair)"><span class="small"><b>${esc(x.name)}</b><br><span class="tiny muted">${esc(supps.suppSummary(x, fmt))}</span></span><button class="btn small" data-action="supp-edit" data-id="${esc(x.id)}">Bearbeiten</button></div>`).join('') : '<p class="small muted" style="margin:0">Noch keine.</p>')}
     ${ed ? '' : '<p class="tiny muted" style="margin:8px 0 0">Hinweis: Die App prüft keine Höchstmengen. Hochdosierte Präparate (v. a. Vitamin D, Zink, Jod, Eisen) bitte ärztlich abklären.</p>'}
   </div>`;
+}
+
+/** Aktuelle Eingaben des Formulars in state.suppEdit übernehmen (vor einem Neuzeichnen). */
+function captureSuppForm() {
+  const form = $('#suppForm');
+  if (!form || !state.suppEdit) return;
+  const fd = new FormData(form);
+  state.suppEdit.name = String(fd.get('name') || '');
+  state.suppEdit.amounts = Object.fromEntries(supps.SUPP_KEYS.map((k) => [k, fd.get(k)]).filter(([, v]) => v !== '' && v !== null));
+}
+
+async function readSuppPhoto(file) {
+  if (!state.suppEdit) state.suppEdit = { per: 'day', amounts: {} };
+  else captureSuppForm();
+  state.suppRead = 'busy';
+  state.suppReadText = '';
+  await render();
+  try {
+    const r = await online.readSupplement(file, {
+      onStatus: (t) => {
+        state.suppReadText = t;
+        const st = document.querySelector('.supp-photo .tiny');
+        if (st) st.textContent = t;
+      },
+    });
+    if (!r.isSupplement) {
+      toast('Auf dem Foto ist kein Etikett eines Nahrungsergänzungsmittels zu erkennen.', 4000);
+    } else if (!Object.keys(r.amounts).length) {
+      toast('Keine Mengen lesbar – bitte die Nährwerttabelle näher und scharf fotografieren.', 4500);
+      if (r.name && !state.suppEdit.name) state.suppEdit.name = r.name;
+    } else {
+      const ed = state.suppEdit;
+      if (r.name && !String(ed.name || '').trim()) ed.name = r.name;
+      ed.per = r.per;
+      ed.amounts = { ...r.amounts };
+      ed.fromPhoto = { doseNote: r.doseNote, confidence: r.confidence, notes: r.notes, modelLabel: r.modelLabel };
+      toast('Etikett gelesen – bitte prüfen und speichern.', 3000);
+    }
+  } catch (e) {
+    toast(e.name === 'SetupError' ? e.message : await online.explainError(e), 7000);
+  } finally {
+    state.suppRead = null;
+    if (state.tab === 'profile') await render();
+    document.getElementById('suppCard')?.scrollIntoView({ block: 'start' });
+  }
 }
 
 function submitSuppForm(form) {
@@ -1553,9 +1605,7 @@ document.addEventListener('click', async (ev) => {
       }
       if (el.dataset.name === 'suppper' && state.suppEdit) {
         // eingegebene Werte behalten, dann neu zeichnen
-        const fd = new FormData($('#suppForm'));
-        state.suppEdit.name = String(fd.get('name') || '');
-        state.suppEdit.amounts = Object.fromEntries(supps.SUPP_KEYS.map((k) => [k, fd.get(k)]).filter(([, v]) => v !== '' && v !== null));
+        captureSuppForm();
         state.suppEdit.per = el.dataset.value;
         return render();
       }
@@ -1671,6 +1721,7 @@ document.addEventListener('click', async (ev) => {
       return render();
     }
     case 'goto-supp': return setTab('profile', 'suppCard');
+    case 'supp-photo': return $('#fileSupp').click();
     case 'supp-new': state.suppEdit = { per: 'day', amounts: {} }; return render();
     case 'supp-edit': {
       const x = supps.loadSupps().find((y) => y.id === el.dataset.id);
@@ -1805,6 +1856,12 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   const d = state.draft;
+  if (el.id === 'fileSupp') {
+    const file = el.files?.[0];
+    el.value = '';
+    if (file) readSuppPhoto(file);
+    return;
+  }
   if (el.id === 'fileCamera' || el.id === 'fileGallery') {
     const file = el.files?.[0];
     el.value = '';

@@ -400,3 +400,5 @@ input.piece-g { flex: none; width: 64px; text-align: right; padding: 4px 6px; }
 html, body, button, a, label, input, select, textarea, .chip, .seg button { touch-action: manipulation; }
 /* iOS zoomt beim Antippen von Eingabefeldern unter 16 px automatisch hinein */
 input[type=text], input[type=password], input[type=number], input[type=search], input[type=date], input[type=time], select, textarea { font-size: max(16px, 1em); }
+.supp-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.supp-photo .notice { flex-basis: 100%; }

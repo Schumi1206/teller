@@ -155,9 +155,9 @@ async function toBitmap(src) {
   if (src instanceof Blob) return createImageBitmap(src);
   return src;
 }
-export async function imageForAI(src) {
+export async function imageForAI(src, maxEdge = MAX_EDGE) {
   const bmp = await toBitmap(src);
-  const scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
   const c = document.createElement('canvas');
@@ -341,6 +341,29 @@ export async function analyzePhoto(src, opts = {}) {
     });
   }
   return analyzeClaude(src, opts);
+}
+
+/** Etikett eines Nahrungsergänzungsmittels lesen (nur mit Gemini – kostenlos). */
+export async function readSupplement(src, opts = {}) {
+  const s = loadSettings();
+  if (s.provider !== 'gemini' || !s.gkey) {
+    const e = new Error(s.provider === 'claude'
+      ? 'Etikett lesen geht nur mit Google Gemini (kostenlos). Im Profil unter „Bilderkennung“ Gemini wählen und den Schlüssel hinterlegen.'
+      : 'Für das Etikett-Lesen zuerst im Profil unter „Bilderkennung“ einen kostenlosen Gemini-Schlüssel hinterlegen.');
+    e.name = 'SetupError';
+    throw e;
+  }
+  const g = await import(GEMINI_URL);
+  return g.readSupplement(src, {
+    ...opts,
+    key: s.gkey,
+    model: s.gmodel,
+    models: s.gmodels || [],
+    preferred: s.gworking,
+    available: s.gavailable || [],
+    onModels: (list) => saveSettings({ ...loadSettings(), gmodels: list }),
+    onWorking: (id) => saveSettings({ ...loadSettings(), gworking: id }),
+  });
 }
 
 async function analyzeClaude(src, { hint = '', signal, onStatus } = {}) {

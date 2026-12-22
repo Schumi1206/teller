@@ -170,6 +170,8 @@ Nährwertdatenbank; KI-Schätzungen und die meisten Open-Food-Facts-Produkte lie
 Mikronährstoffen; einzelne Tage lassen sich auf „Heute“ abwählen. Dosisänderungen gelten ab dem Tag der Änderung,
 vergangene Tage behalten die alte Dosis. Omega-3 (EPA + DHA) und Vitamin K2 werden nur aus Präparaten summiert und
 ohne Balken angezeigt. Höchstmengen prüft die App nicht.
+Mit „📷 Per Foto“ liest Gemini (kostenlos, eigener Schlüssel nötig) Name, Verzehrempfehlung und die Mengen pro
+Tagesdosis vom Etikett und füllt das Formular vor; gespeichert wird erst nach Prüfung durch dich.
 
 „Divers/keine Angabe“: Mittel aus beiden Werten. Omega-3 und Vitamin K2 fehlen bewusst: Die Datenbank führt nur
 mehrfach ungesättigte Fettsäuren gesamt bzw. kein K2, und für K2 gibt es keinen eigenen Referenzwert (EFSA 2017).

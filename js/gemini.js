@@ -353,6 +353,100 @@ export async function analyzePhoto(src, { key, model = 'auto', models = [], pref
 }
 
 // ---------------------------------------------------------------- Fehlermeldungen
+// ---------------------------------------------------------------- Etikett Nahrungsergänzung
+const SUPP_SCHEMA = {
+  type: 'object',
+  properties: {
+    is_supplement: { type: 'boolean', description: 'true if the photo shows the label of a dietary supplement' },
+    name: { type: 'string', description: 'short product name incl. brand, German' },
+    per: { type: 'string', enum: ['day', 'week'], description: 'week only if the label says to take it once a week (or a few times per week)' },
+    dose_note: { type: 'string', description: 'German, the recommended intake as printed, e.g. "2 Kapseln täglich"' },
+    amounts: {
+      type: 'object',
+      description: 'amount per recommended DAILY intake (or per WEEK if per is week); 0 if not on the label',
+      properties: {
+        om3: { type: 'number', description: 'EPA + DHA combined in mg (not total fish oil, not ALA)' },
+        k2: { type: 'number', description: 'vitamin K2 (menaquinone, MK-7) in µg; not K1' },
+        vd: { type: 'number', description: 'vitamin D in µg (1 µg = 40 IU)' },
+        mg: { type: 'number', description: 'magnesium in mg (elemental)' },
+        zn: { type: 'number', description: 'zinc in mg (elemental)' },
+        ca: { type: 'number', description: 'calcium in mg' },
+        fe: { type: 'number', description: 'iron in mg' },
+        io: { type: 'number', description: 'iodine in µg' },
+        b12: { type: 'number', description: 'vitamin B12 in µg' },
+        fo: { type: 'number', description: 'folate / folic acid in µg as printed' },
+      },
+      required: ['om3', 'k2', 'vd', 'mg', 'zn', 'ca', 'fe', 'io', 'b12', 'fo'],
+      additionalProperties: false,
+    },
+    confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
+    notes: { type: 'string', description: 'short German note on what was unclear or not readable, or empty' },
+  },
+  required: ['is_supplement', 'name', 'per', 'dose_note', 'amounts', 'confidence', 'notes'],
+};
+
+const SUPP_SYSTEM = `You read the label of a dietary supplement (Nahrungsergänzungsmittel) for a nutrition-tracking app. Reply in German.
+
+Find the recommended intake (Verzehrempfehlung / Tagesdosis) and the nutrient table. Report the amounts for that recommended intake: if the table lists values per capsule or tablet and the recommendation is 2 per day, multiply by 2. If the table already has a column "pro Tagesdosis", use it. If the product is taken once a week, set per to "week" and give the amounts for one week.
+
+Convert units: vitamin D in IU/I.E. divided by 40 gives µg; mg to µg times 1000. For omega-3 report only EPA + DHA combined, never the total oil or fish oil weight. For vitamin K report only K2 (menaquinone, MK-7) in k2. Use elemental mineral amounts as printed in the nutrient table (not the weight of the compound such as magnesium citrate).
+
+Only report what you can actually read; use 0 for everything not on the label or not readable, and never guess digits. If the photo does not show a supplement label, set is_supplement to false.`;
+
+/**
+ * Liest das Etikett eines Nahrungsergänzungsmittels.
+ * @returns { isSupplement, name, per, doseNote, amounts, confidence, notes, model, modelLabel }
+ */
+export async function readSupplement(src, { key, model = 'auto', models = [], preferred = '', available = [], signal, onStatus, onModels, onWorking } = {}) {
+  if (!key) throw new GeminiError('key', 'Kein API-Schlüssel hinterlegt (Profil → Bilderkennung).');
+  onStatus?.('Foto wird vorbereitet…');
+  let list = models;
+  if (!list.length) {
+    list = await listModels(key, signal);
+    onModels?.(list);
+  }
+  const img = await imageForAI(src, 2048); // Kleingedrucktes braucht mehr Auflösung
+  const labelOf = (id) => (list.find((m) => m.id === id) || { label: id }).label;
+  const body = {
+    systemInstruction: { parts: [{ text: SUPP_SYSTEM }] },
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: img.data } }, { text: 'Lies dieses Etikett.' }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SUPP_SCHEMA },
+  };
+  const { res, id } = await generate(body, {
+    key,
+    order: orderModels({ model, models: list, preferred, available }),
+    signal,
+    onTry: (m) => onStatus?.(`${labelOf(m)} liest das Etikett…`),
+  });
+  onWorking?.(id);
+  const cand = res?.candidates?.[0];
+  if (!cand) throw new GeminiError(res?.promptFeedback?.blockReason ? 'blocked' : 'empty', res?.promptFeedback?.blockReason);
+  const text = (cand.content?.parts || []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+  let parsed;
+  try {
+    parsed = parseJSON(text);
+  } catch {
+    throw new GeminiError('empty', 'kein gültiges JSON');
+  }
+  const LIMIT = { om3: 10000, k2: 1000, vd: 5000, mg: 2000, zn: 200, ca: 3000, fe: 300, io: 3000, b12: 10000, fo: 10000 };
+  const amounts = {};
+  for (const [k, max] of Object.entries(LIMIT)) {
+    const v = Number(parsed?.amounts?.[k]);
+    if (Number.isFinite(v) && v > 0 && v <= max) amounts[k] = Math.round(v * 100) / 100;
+  }
+  return {
+    isSupplement: parsed?.is_supplement !== false,
+    name: String(parsed?.name || '').trim().slice(0, 60),
+    per: parsed?.per === 'week' ? 'week' : 'day',
+    doseNote: String(parsed?.dose_note || '').trim().slice(0, 120),
+    amounts,
+    confidence: ['hoch', 'mittel', 'niedrig'].includes(parsed?.confidence) ? parsed.confidence : 'mittel',
+    notes: String(parsed?.notes || '').trim().slice(0, 300),
+    model: id,
+    modelLabel: labelOf(id),
+  };
+}
+
 function waitText(retry) {
   const s = Math.ceil(parseFloat(retry) || 0);
   return s > 0 ? (s > 90 ? `${Math.ceil(s / 60)} Minuten` : `${s} Sekunden`) : 'einer Minute';
